@@ -685,7 +685,8 @@
                          <h2 id="vidTitulo">🎬 Mira Las Novedades En Vídeo</h2>
                          <p>
                               Todas Las Pantallas Nuevas Del Firmware En Acción: Juegos Que Juega La CPU Sola, Banner
-                              Gigante, Panel De Criptos Y Más. Dale Al Play Y Míralo.
+                              Gigante, Panel De Criptos Y Más. Dale Al Play Y Míralo. El Firmware Final Ya Tiene Más
+                              Pantallas. ¡ Pruébalo !
                          </p>
                          <div class="vid-row">
                               <div class="vid-item">
@@ -778,7 +779,7 @@
                                    title="NerdMiner V2 - ESP32-2432S028R"
                               />
                               <esp-web-install-button manifest="webflash/manifest2.json"></esp-web-install-button
-                              ><strong>ESP32-2432S028R - 41 Screens</strong>
+                              ><strong>ESP32-2432S028R - 42 Screens</strong>
                          </div>
                          <div class="dev">
                               <img
@@ -787,7 +788,7 @@
                                    title="NerdMiner V2 - ESP32-2432S028R - Pantalla Invertida"
                               />
                               <esp-web-install-button manifest="webflash/manifest5.json"></esp-web-install-button
-                              ><strong>ESP32-2432S028R - Pantalla Invertida - 41 Screens</strong>
+                              ><strong>ESP32-2432S028R - Pantalla Invertida - 42 Screens</strong>
                          </div>
                          <div class="dev">
                               <img
@@ -796,7 +797,7 @@
                                    title="NerdMiner V2 - TRUMP VERSION - ESP32-2432S028R"
                               />
                               <esp-web-install-button manifest="webflash/manifest4.json"></esp-web-install-button
-                              ><strong>ESP32-2432S028R - TRUMP VERSION - 41 Screens</strong>
+                              ><strong>ESP32-2432S028R - TRUMP VERSION - 42 Screens</strong>
                          </div>
                          <div class="dev">
                               <img
@@ -805,7 +806,19 @@
                                    title="NerdMiner V2 - Pantallas Automáticas Hasta Tocar"
                               />
                               <esp-web-install-button manifest="webflash/manifest6.json"></esp-web-install-button
-                              ><strong>ESP32-2432S028R - Pantallas Automáticas Hasta Tocar - 41 Screens</strong>
+                              ><strong>ESP32-2432S028R - Pantallas Automáticas Hasta Tocar - 42 Screens</strong>
+                         </div>
+                         <div class="dev">
+                              <img
+                                   src="webflash/pgrande.png"
+                                   alt="NerdMiner V2 - Pantallas Automáticas E Invertidas Hasta Tocar"
+                                   title="NerdMiner V2 - Pantallas Automáticas E Invertidas Hasta Tocar"
+                              />
+                              <esp-web-install-button manifest="webflash/manifest7.json"></esp-web-install-button
+                              ><strong
+                                   >ESP32-2432S028R - Pantallas Automáticas E Invertidas Hasta Tocar - 42
+                                   Screens</strong
+                              >
                          </div>
                          <div class="dev">
                               <img src="webflash/placa.png" alt="Placas ESP32 WROOM" title="Placas ESP32 WROOM" />
@@ -863,17 +876,38 @@
                })();
           </script>
 
-          <div id="avisoNovedad" role="status">
+          <div
+               id="avisoNovedad"
+               role="status"
+               style="font-size: 12px; line-height: 1.35; max-height: 85vh; overflow-y: auto"
+          >
                <button type="button" id="cerrarAviso" aria-label="Cerrar aviso">×</button>
                <b>🆕 Nueva Versión 10/11/2026 Martes</b><br />
                <br />Nueva Versión Con Muchas Mejoras Internas Y Sorpresas. El Hashrate Es Más Estable Que En La Versión
                Original.
                <hr />
                Por Ejemplo El ESP32-2432S028R Ronda Los 380/390 Kh/s.<br /><br />NerdminerV2 - 34 Pantallas.<br /><br />ESP32-2432S028R
-               - 41 Pantallas.
+               - 42 Pantallas.
+               <hr />
+               <b>✨ Novedad: 2 Nuevas Versiones Con Avance Automático (Logo M8AX)</b><br /><br />
+               • Normal Automática<br />
+               • Pantalla Invertida Automática<br /><br />
+               ▶️ Cada Pantalla Avanza Sola Cada Minuto.<br />
+               👆 Si Tocas La Pantalla Se Detiene El Avance Automático Hasta Que Reinicies, Y A Partir De Ahí La Manejas
+               Con Normalidad: Puedes Pasar De Pantalla Cuando Quieras.
+               <hr />
+               <b>📌 Versiones Sin Avance Automático</b><br /><br />
+               • Normal (Logo M8AX)<br />
+               • Logo Trump<br />
+               • Pantalla Invertida (Logo M8AX)<br /><br />
+               ⏸️ No Avanzan Solas: Se Quedan Siempre En La Pantalla Que Tú Dejes.<br />
+               👆 Para Cambiar De Pantalla Solo Tienes Que Tocar.
                <hr />
                Corregidos Varios Fallos...
                <hr />
+               <div style="text-align: center; margin-top: 6px">
+                    <b>MvIiIaX SoftWare</b> <span id="anioRomano"></span>
+               </div>
           </div>
 
           <div class="modal" id="updatePopup">
@@ -885,6 +919,12 @@
                     <p>• Algunas Funciones Ocupan La Mitad De Memoria Que En Versiones Anteriores</p>
                     <p>• Añadidas Más Estadísticas A Enviar A Tu Canal De Telegram Si Lo Tienes Configurado</p>
                     <p>• Telegram: Cuando Envía Un Mensaje, Si Lo Configuras Para Que Así Sea, Consume Menos Memoria</p>
+                    <p>
+                         • Efecto Año 2038 Solucionado: Fechas Y Horas Correctas En Pantallas, Telegram Y Tarjeta SD Más
+                         Allá Del Año 2038
+                    </p>
+                    <p>• Monitor: Nuevo Cálculo De La Fecha, Que En 2038 Habría Saltado Al Año 1901</p>
+                    <p>• Miner: Corregida La Congelación De La Pantalla Tras 49,7 Días Encendido Sin Reiniciar</p>
                     <p>• Corregido Bug De Cambio De Hora Automático</p>
                     <p>
                          • ESP32-2432S028R: Sustituida La Información De La POOL Por Un Panel De Cotizaciones De
@@ -894,7 +934,7 @@
                     <p>• ESP32-2432S028R: Si Minas Un Bloque Te Sale Un Cartel Cada 5 Segundos</p>
                     <p>• ESP32-2432S028R: Felicitación Navidad Si Es Navidad</p>
                     <p>• ESP32-2432S028R: El Hashrate Ahora Ronda 380/390 Kh/s</p>
-                    <p>• ESP32-2432S028R: Número Total De Pantallas - 41</p>
+                    <p>• ESP32-2432S028R: Número Total De Pantallas - 42</p>
                     <p>• ESP32CAM: Arreglados Algunos Errores</p>
                     <p>• NerdminerV2: Arreglada Pantalla De Horas Mundiales</p>
                     <p>• NerdminerV2: Corrección De Errores En Cálculos Nerd</p>
@@ -954,8 +994,9 @@
                          La Suerte: Tira Un Dado Y Una Moneda, Con El Hashrate Escrito Con Letras Y Fondos Que Cambian
                          Solos ), <strong>ECG Screen</strong> ( Hashrate Al Más Puro Estilo Electrocardiograma ),
                          <strong>Primos A Saco</strong> ( Primos Gigantes Hasta 64 Bits ), <strong>Calculadora</strong>,
-                         <strong>Conecta 4</strong> ( CPU Contra Humano ), <strong>Estación Meteorológica</strong>,
-                         <strong>Acuario 3D</strong> Y <strong>Lluvia Matrix</strong> Hexadecimal
+                         <strong>Juego Simon</strong>, <strong>Conecta 4</strong> ( CPU Contra Humano ),
+                         <strong>Estación Meteorológica</strong>, <strong>Acuario 3D</strong> Y
+                         <strong>Lluvia Matrix</strong> Hexadecimal
                     </p>
                     <p>
                          • Telegram Y MicroSD: El Informe Incluye Ahora La Hora De Salida Y Puesta Del Sol De Tu Ciudad
@@ -1020,6 +1061,11 @@
                     <p>• Some Functions Now Use Half The Memory Compared To Previous Versions</p>
                     <p>• Added More Statistics To Send To Your Telegram Channel If Configured</p>
                     <p>• Telegram: When Sending A Message, If Configured To Do So, It Uses Less Memory</p>
+                    <p>
+                         • Year 2038 Problem Fixed: Correct Dates And Times On Screens, Telegram And SD Card Beyond 2038
+                    </p>
+                    <p>• Monitor: New Date Calculation, Which Would Have Jumped Back To 1901 In 2038</p>
+                    <p>• Miner: Fixed The Screen Freezing After 49.7 Days Powered On Without Restarting</p>
                     <p>• Fixed Automatic Time Change Bug</p>
                     <p>• ESP32-2432S028R: Replaced The POOL Information With A Cryptocurrency Price Display Panel</p>
                     <p>
@@ -1028,7 +1074,7 @@
                     <p>• ESP32-2432S028R: If You Mine A Block, A Message Pops Up Every 5 Seconds</p>
                     <p>• ESP32-2432S028R: Christmas Greeting If It's Christmas</p>
                     <p>• ESP32-2432S028R: The Hashrate Is Now Around 380/390 Kh/s</p>
-                    <p>• ESP32-2432S028R: Number Of Total Screens - 41</p>
+                    <p>• ESP32-2432S028R: Number Of Total Screens - 42</p>
                     <p>• ESP32CAM: Fixed Some Bugs</p>
                     <p>• NerdminerV2: Fixed World Clock Display</p>
                     <p>• NerdminerV2: Fixed Errors in Nerd Calculations</p>
@@ -1090,8 +1136,8 @@
                          The Hashrate Written In Words And Backgrounds That Change By Themselves ),
                          <strong>ECG Screen</strong> ( Hashrate In Pure Electrocardiogram Style ),
                          <strong>Primes Galore</strong> ( Giant Primes Up To 64 Bits ), <strong>Calculator</strong>,
-                         <strong>Connect 4</strong> ( CPU Against Human ), <strong>Weather Station</strong>,
-                         <strong>3D Aquarium</strong> And
+                         <strong>Simon Game</strong>, <strong>Connect 4</strong> ( CPU Against Human ),
+                         <strong>Weather Station</strong>, <strong>3D Aquarium</strong> And
                          <strong>Hexadecimal Matrix Rain</strong>
                     </p>
                     <p>
@@ -1147,7 +1193,9 @@
                     <hr />
                     <p class="c">¡ Ayúdame A Seguir Con Una Donación xD !</p>
                     <p class="c">¡ Help Me Keep Going With A Donation xD !</p>
-                    <p class="c" style="color: #ffd84d; font-size: 0.8rem">By M8AX ( 2026 ) | ¡Gracias! / Thank You!</p>
+                    <p class="c" style="color: #ffd84d; font-size: 0.8rem">
+                         By M8AX ( <span id="anioFijo"></span> ) | ¡Gracias! / Thank You!
+                    </p>
                     <div class="actions">
                          <button class="btn closeUpdatePopup">Cerrar Ventana</button>
                     </div>
@@ -1460,6 +1508,35 @@
                     const av = document.getElementById("avisoNovedad");
                     if (ahora >= ini && ahora < fin) av.classList.add("open");
                     document.getElementById("cerrarAviso").addEventListener("click", () => av.classList.remove("open"));
+
+                    // Año en números romanos (hasta 3999). Si pasa de ahí, número normal.
+                    const aRomano = (n) => {
+                         if (n < 1 || n > 3999) return String(n);
+                         const t = [
+                              [1000, "M"],
+                              [900, "CM"],
+                              [500, "D"],
+                              [400, "CD"],
+                              [100, "C"],
+                              [90, "XC"],
+                              [50, "L"],
+                              [40, "XL"],
+                              [10, "X"],
+                              [9, "IX"],
+                              [5, "V"],
+                              [4, "IV"],
+                              [1, "I"],
+                         ];
+                         let r = "";
+                         for (const [v, s] of t)
+                              while (n >= v) {
+                                   r += s;
+                                   n -= v;
+                              }
+                         return r;
+                    };
+                    document.getElementById("anioRomano").textContent = aRomano(new Date().getFullYear());
+                    document.getElementById("anioFijo").textContent = aRomano(new Date().getFullYear());
                })();
                document
                     .querySelectorAll(".closeUpdatePopup")

@@ -4,7 +4,7 @@
  *
  *   Descripción: ESP23_2432S028R Pant. Auto - Cambia De Una Pantalla A Otra Cada 1 Minuto. Al Tocar La Pantalla
  *                                             El Cambio Automático Se Detiene Y Permanece Parado Hasta Que Se
- *                                             Reinicie El Minero ESP23_2432S028R.
+ *                                             Reinicie El Minero ESP23_2432S028R. Con Logo M8AX.
  *   -----------------------------------------------------------------------------------------------------------
  *
  *   Expansión de las pantallas del NerdMinerV2 con aún más datos y mucho más "nerd"
@@ -92,7 +92,7 @@
  *
  *                                 HASHRATE - 380 / 390 KH/S
  *
- *                     Tmp. De Programación 25H - 23810 Líneas De Código
+ *                     Tmp. De Programación 26H - 24465 Líneas De Código
  *                     -------------------------------------------------
  *
  ****************************************************************************************************************/
@@ -111,7 +111,6 @@
 #include "monitor.h"
 #include "OpenFontRender.h"
 #include <HTTPClient.h>
-#include "moonPhase.h"
 #include <ArduinoJson.h>
 #include <SPI.h>
 #include <SD.h>
@@ -127,6 +126,82 @@
 #include <urlencode.h>
 #include "drivers/storage/nvMemory.h"
 #include "drivers/storage/storage.h"
+
+struct moonData_t
+{
+  int32_t angle;
+  double percentLit;
+};
+
+// ===================================================================================================
+//  M8AX - FIX AÑO 2038
+//  En el core 2 time_t es un entero de 32 bits CON signo: en 2038 da la vuelta y localtime()/mktime()
+//  devuelven 1901. NTPClient da la hora en unsigned long (32 bits SIN signo, aguanta hasta 2106), asi
+//  que estas funciones convierten ese epoch a fecha sin pasar por time_t. La hora ya llega con el
+//  offset de zona aplicado (timeClient.setTimeOffset), por eso se trata como gmtime.
+// ===================================================================================================
+
+static int32_t m8axDiasDesdeCivil(int32_t y, int32_t m, int32_t d) // dias desde 01/01/1970 (puede ser negativo)
+{
+  y -= (m <= 2);
+  const int32_t era = (y >= 0 ? y : y - 399) / 400;
+  const uint32_t yoe = (uint32_t)(y - era * 400);
+  const uint32_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const uint32_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + (int32_t)doe - 719468;
+}
+
+static void m8axGmtime(uint32_t t, struct tm *o)
+{
+  const uint32_t dias = t / 86400UL;
+  const uint32_t seg = t % 86400UL;
+  o->tm_hour = seg / 3600;
+  o->tm_min = (seg % 3600) / 60;
+  o->tm_sec = seg % 60;
+  o->tm_wday = (4 + dias) % 7; // el 01/01/1970 fue jueves
+  const int32_t z = (int32_t)dias + 719468;
+  const int32_t era = z / 146097;
+  const uint32_t doe = (uint32_t)(z - era * 146097);
+  const uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  int32_t y = (int32_t)yoe + era * 400;
+  const uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const uint32_t mp = (5 * doy + 2) / 153;
+  const uint32_t d = doy - (153 * mp + 2) / 5 + 1;
+  const uint32_t m = mp < 10 ? mp + 3 : mp - 9;
+  y += (m <= 2);
+  static const uint16_t acum[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+  const bool bisiesto = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
+  o->tm_year = y - 1900;
+  o->tm_mon = m - 1;
+  o->tm_mday = d;
+  o->tm_yday = acum[m - 1] + d - 1 + ((bisiesto && m > 2) ? 1 : 0);
+  o->tm_isdst = 0;
+}
+
+static uint32_t m8axMktime(const struct tm *t) // sustituye a mktime(); acepta campos fuera de rango como mktime
+{
+  int32_t mon = t->tm_mon, y = t->tm_year + 1900 + mon / 12;
+  mon %= 12;
+  if (mon < 0)
+  {
+    mon += 12;
+    y--;
+  }
+  const int64_t s = (int64_t)m8axDiasDesdeCivil(y, mon + 1, 1) * 86400LL + (int64_t)(t->tm_mday - 1) * 86400LL +
+                    (int64_t)t->tm_hour * 3600LL + (int64_t)t->tm_min * 60LL + t->tm_sec;
+  return s < 0 ? 0 : (s > 0xFFFFFFFFLL ? 0xFFFFFFFFUL : (uint32_t)s);
+}
+
+// M8AX - Comprueba si ya paso una fecha limite de millis() ( "now >= limite" ) sin los fallos de la comparacion normal:
+//  - millis() da la vuelta cada 49,7 dias: con la comparacion normal un juego podia quedarse parado hasta otros 49 dias.
+//  - Una fecha limite vieja ( pantalla sin abrir muchos dias ) no puede ser real: ningun plazo pasa de unos segundos, asi que
+//    si esta a mas de 10 minutos en el futuro se da por vencida ( evita que un juego se quede esperando semanas ).
+
+static inline bool m8axPlazoVencido(uint32_t ahoraMs, uint32_t limiteMs)
+{
+  const uint32_t d = ahoraMs - limiteMs;
+  return d < 0x80000000UL || (uint32_t)(limiteMs - ahoraMs) > 600000UL;
+}
 
 #define WIDTH 130
 #define HEIGHT 170
@@ -178,7 +253,6 @@ String urls[] = {
 String BOT_TOKEN, CHAT_ID, cadenanoti = "", prebitco = "", alturabloque = "", variacion1dia, variacion1semana;
 std::pair<String, String> Tresultado;
 mining_data mineria;
-moonPhase mymoonPhase;
 
 void getChipInfo(void)
 {
@@ -406,11 +480,11 @@ static void actualizaLeds()
     return;
 
   bool noche = false, finde = false, cumple = false;
-  time_t epoch = (time_t)timeClient.getEpochTime();
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
   if (epoch > 1700000000)
   {
     struct tm ti;
-    localtime_r(&epoch, &ti);
+    m8axGmtime((uint32_t)epoch, &ti);
     noche = (ti.tm_hour >= 20 || ti.tm_hour < 8);
     finde = (ti.tm_wday == 0 || ti.tm_wday == 5 || ti.tm_wday == 6); // dom, vie, sáb
     cumple = (ti.tm_mon == 2 && ti.tm_mday == 10);                   // 10 de marzo
@@ -702,87 +776,130 @@ void dibujarPorcentajeLunar(int centroX, int centroY, int radio, float porcentaj
   }
 }
 
-double moonPhase::_fhour(const struct tm &timeinfo)
+// ===================================================================================================
+//  M8AX - FASE LUNAR EXACTA
+//  Teoria lunar completa de Meeus ( Astronomical Algorithms, cap. 47: 60 terminos en longitud y distancia
+//  y 60 en latitud ), Sol del cap. 25 y fraccion iluminada del cap. 48 ( con el angulo de fase real ).
+//  Error de la Luna: menos de 10" en longitud y 4 km en distancia. El porcentaje iluminado queda
+//  dentro de +-0,003 puntos, incluso en 2050 o 2100 ( usa tiempo dinamico, ΔT, y no una formula de 1980 ).
+// ===================================================================================================
+struct M8AXTermLR
 {
-  return timeinfo.tm_hour + ((timeinfo.tm_min * 60) + timeinfo.tm_sec) / 3600.0;
-}
+  int8_t d, m, mp, f;
+  int32_t l; // 0,000001 grados
+  int32_t r; // 0,001 km
+};
+static const M8AXTermLR M8AX_LR[60] = {
+    {0, 0, 1, 0, 6288774, -20905355}, {2, 0, -1, 0, 1274027, -3699111}, {2, 0, 0, 0, 658314, -2955968}, {0, 0, 2, 0, 213618, -569925}, {0, 1, 0, 0, -185116, 48888}, {0, 0, 0, 2, -114332, -3149}, {2, 0, -2, 0, 58793, 246158}, {2, -1, -1, 0, 57066, -152138}, {2, 0, 1, 0, 53322, -170733}, {2, -1, 0, 0, 45758, -204586}, {0, 1, -1, 0, -40923, -129620}, {1, 0, 0, 0, -34720, 108743}, {0, 1, 1, 0, -30383, 104755}, {2, 0, 0, -2, 15327, 10321}, {0, 0, 1, 2, -12528, 0}, {0, 0, 1, -2, 10980, 79661}, {4, 0, -1, 0, 10675, -34782}, {0, 0, 3, 0, 10034, -23210}, {4, 0, -2, 0, 8548, -21636}, {2, 1, -1, 0, -7888, 24208}, {2, 1, 0, 0, -6766, 30824}, {1, 0, -1, 0, -5163, -8379}, {1, 1, 0, 0, 4987, -16675}, {2, -1, 1, 0, 4036, -12831}, {2, 0, 2, 0, 3994, -10445}, {4, 0, 0, 0, 3861, -11650}, {2, 0, -3, 0, 3665, 14403}, {0, 1, -2, 0, -2689, -7003}, {2, 0, -1, 2, -2602, 0}, {2, -1, -2, 0, 2390, 10056}, {1, 0, 1, 0, -2348, 6322}, {2, -2, 0, 0, 2236, -9884}, {0, 1, 2, 0, -2120, 5751}, {0, 2, 0, 0, -2069, 0}, {2, -2, -1, 0, 2048, -4950}, {2, 0, 1, -2, -1773, 4130}, {2, 0, 0, 2, -1595, 0}, {4, -1, -1, 0, 1215, -3958}, {0, 0, 2, 2, -1110, 0}, {3, 0, -1, 0, -892, 3258}, {2, 1, 1, 0, -810, 2616}, {4, -1, -2, 0, 759, -1897}, {0, 2, -1, 0, -713, -2117}, {2, 2, -1, 0, -700, 2354}, {2, 1, -2, 0, 691, 0}, {2, -1, 0, -2, 596, 0}, {4, 0, 1, 0, 549, -1423}, {0, 0, 4, 0, 537, -1117}, {4, -1, 0, 0, 520, -1571}, {1, 0, -2, 0, -487, -1739}, {2, 1, 0, -2, -399, 0}, {0, 0, 2, -2, -381, -4421}, {1, 1, 1, 0, 351, 0}, {3, 0, -2, 0, -340, 0}, {4, 0, -3, 0, 330, 0}, {2, -1, 2, 0, 327, 0}, {0, 2, 1, 0, -323, 1165}, {1, 1, -1, 0, 299, 0}, {2, 0, 3, 0, 294, 0}, {2, 0, -1, -2, 0, 8752}};
+struct M8AXTermB
+{
+  int8_t d, m, mp, f;
+  int32_t b; // 0,000001 grados
+};
+static const M8AXTermB M8AX_B[60] = {
+    {0, 0, 0, 1, 5128122}, {0, 0, 1, 1, 280602}, {0, 0, 1, -1, 277693}, {2, 0, 0, -1, 173237}, {2, 0, -1, 1, 55413}, {2, 0, -1, -1, 46271}, {2, 0, 0, 1, 32573}, {0, 0, 2, 1, 17198}, {2, 0, 1, -1, 9266}, {0, 0, 2, -1, 8822}, {2, -1, 0, -1, 8216}, {2, 0, -2, -1, 4324}, {2, 0, 1, 1, 4200}, {2, 1, 0, -1, -3359}, {2, -1, -1, 1, 2463}, {2, -1, 0, 1, 2211}, {2, -1, -1, -1, 2065}, {0, 1, -1, -1, -1870}, {4, 0, -1, -1, 1828}, {0, 1, 0, 1, -1794}, {0, 0, 0, 3, -1749}, {0, 1, -1, 1, -1565}, {1, 0, 0, 1, -1491}, {0, 1, 1, 1, -1475}, {0, 1, 1, -1, -1410}, {0, 1, 0, -1, -1344}, {1, 0, 0, -1, -1335}, {0, 0, 3, 1, 1107}, {4, 0, 0, -1, 1021}, {4, 0, -1, 1, 833}, {0, 0, 1, -3, 777}, {4, 0, -2, 1, 671}, {2, 0, 0, -3, 607}, {2, 0, 2, -1, 596}, {2, -1, 1, -1, 491}, {2, 0, -2, 1, -451}, {0, 0, 3, -1, 439}, {2, 0, 2, 1, 422}, {2, 0, -3, -1, 421}, {2, 1, -1, 1, -366}, {2, 1, 0, 1, -351}, {4, 0, 0, 1, 331}, {2, -1, 1, 1, 315}, {2, -2, 0, -1, 302}, {0, 0, 1, 3, -283}, {2, 1, 1, -1, -229}, {1, 1, 0, -1, 223}, {1, 1, 0, 1, 223}, {0, 1, -2, -1, -220}, {2, 1, -1, -1, -220}, {1, 0, 1, 1, -185}, {2, -1, -2, -1, 181}, {0, 1, 2, 1, -177}, {4, 0, -2, -1, 176}, {4, -1, -1, -1, 166}, {1, 0, 1, -1, -164}, {4, 0, 1, -1, 132}, {1, 0, -1, -1, -119}, {4, -1, 0, -1, 115}, {2, -2, 0, 1, 107}};
 
-static double _Julian(int32_t year, int32_t month, const double &day)
+// Luna: longitud ( grados, equinoccio medio de la fecha ), latitud ( grados ) y distancia ( km ) para un instante
+// dado como dia juliano en tiempo dinamico ( jde ).
+static void m8axLunaPos(double jde, double &lon, double &lat, double &dist)
 {
-  int32_t b, c, e;
-  b = 0;
-  if (month < 3)
+  const double T = (jde - 2451545.0) / 36525.0;
+  const double Lp = 218.3164477 + (481267.88123421 + (-0.0015786 + (1.0 / 538841.0 - T / 65194000.0) * T) * T) * T;
+  const double D = 297.8501921 + (445267.1114034 + (-0.0018819 + (1.0 / 545868.0 - T / 113065000.0) * T) * T) * T;
+  const double M = 357.5291092 + (35999.0502909 + (-0.0001536 + T / 24490000.0) * T) * T;
+  const double Mp = 134.9633964 + (477198.8675055 + (0.0087414 + (1.0 / 69699.9 + T / 14712000.0) * T) * T) * T;
+  const double F = 93.2720950 + (483202.0175233 + (-0.0036539 + (-1.0 / 3526000.0 + T / 863310000.0) * T) * T) * T;
+  const double A1 = fmod(119.75 + 131.849 * T, 360.0) * DEG_TO_RAD;
+  const double A2 = fmod(53.09 + 479264.290 * T, 360.0) * DEG_TO_RAD;
+  const double A3 = fmod(313.45 + 481266.484 * T, 360.0) * DEG_TO_RAD;
+  const double E = 1.0 + (-0.002516 - 0.0000074 * T) * T;
+  const double E2 = E * E;
+  const double Lr = fmod(Lp, 360.0) * DEG_TO_RAD;
+  const double Dr = fmod(D, 360.0) * DEG_TO_RAD;
+  const double Mr = fmod(M, 360.0) * DEG_TO_RAD;
+  const double Mpr = fmod(Mp, 360.0) * DEG_TO_RAD;
+  const double Fr = fmod(F, 360.0) * DEG_TO_RAD;
+  double sl = 0.0, sr = 0.0, sb = 0.0;
+  for (int i = 0; i < 60; i++)
   {
-    year--;
-    month += 12;
+    const M8AXTermLR &t = M8AX_LR[i];
+    const double arg = t.d * Dr + t.m * Mr + t.mp * Mpr + t.f * Fr;
+    const double fe = (t.m == 0) ? 1.0 : ((t.m == 1 || t.m == -1) ? E : E2);
+    sl += t.l * fe * sin(arg);
+    sr += t.r * fe * cos(arg);
   }
-  if (year > 1582 || (year == 1582 && month > 10) || (year == 1582 && month == 10 && day > 15))
+  for (int i = 0; i < 60; i++)
   {
-    int32_t a;
-    a = year / 100;
-    b = 2 - a + a / 4;
+    const M8AXTermB &t = M8AX_B[i];
+    const double arg = t.d * Dr + t.m * Mr + t.mp * Mpr + t.f * Fr;
+    const double fe = (t.m == 0) ? 1.0 : ((t.m == 1 || t.m == -1) ? E : E2);
+    sb += t.b * fe * sin(arg);
   }
-  c = 365.25 * year, e = 30.6001 * (month + 1);
-  return b + c + e + day + 1720994.5;
+  sl += 3958.0 * sin(A1) + 1962.0 * sin(Lr - Fr) + 318.0 * sin(A2);
+  sb += -2235.0 * sin(Lr) + 382.0 * sin(A3) + 175.0 * sin(A1 - Fr) + 175.0 * sin(A1 + Fr) + 127.0 * sin(Lr - Mpr) - 115.0 * sin(Lr + Mpr);
+  lon = fmod(Lp + sl / 1000000.0, 360.0);
+  if (lon < 0)
+    lon += 360.0;
+  lat = sb / 1000000.0;
+  dist = 385000.56 + sr / 1000.0;
 }
 
-static double _sun_position(const double &j)
+// Sol ( Meeus cap. 25 ): longitud verdadera ( grados ) y distancia a la Tierra ( UA ).
+static void m8axSolPos(double jde, double &lon, double &distUA)
 {
-  double n, x, e, l, dl, v;
-  int32_t i;
-  n = 360 / 365.2422 * j;
-  i = n / 360;
-  n = n - i * 360.0;
-  x = n - 3.762863;
-  x += (x < 0) ? 360 : 0;
-  x *= DEG_TO_RAD;
-  e = x;
-  do
+  const double T = (jde - 2451545.0) / 36525.0;
+  const double L0 = fmod(280.46646 + T * (36000.76983 + T * 0.0003032), 360.0);
+  const double M = 357.52911 + T * (35999.05029 - 0.0001537 * T);
+  const double e = 0.016708634 - T * (0.000042037 + 0.0000001267 * T);
+  const double Mr = fmod(M, 360.0) * DEG_TO_RAD;
+  const double C = (1.914602 - T * (0.004817 + 0.000014 * T)) * sin(Mr) + (0.019993 - 0.000101 * T) * sin(2.0 * Mr) + 0.000289 * sin(3.0 * Mr);
+  lon = fmod(L0 + C, 360.0);
+  if (lon < 0)
+    lon += 360.0;
+  distUA = 1.000001018 * (1.0 - e * e) / (1.0 + e * cos(Mr + C * DEG_TO_RAD));
+}
+
+// Fase para un instante en dia juliano de tiempo dinamico. angle = elongacion Luna-Sol ( 0 nueva, 180 llena ),
+// percentLit = fraccion iluminada del disco ( 0 a 1 ) calculada con el angulo de fase real.
+static moonData_t m8axFaseLunaJDE(double jde)
+{
+  double lm, bm, dm, ls, R;
+  m8axLunaPos(jde, lm, bm, dm);
+  m8axSolPos(jde, ls, R);
+  ls -= 0.0056916 / R; // aberracion del Sol. La nutacion afecta igual a los dos y se cancela en la elongacion
+  double dl = fmod(lm - ls, 360.0);
+  if (dl < 0)
+    dl += 360.0;
+  double cpsi = cos(bm * DEG_TO_RAD) * cos(dl * DEG_TO_RAD);
+  if (cpsi > 1.0)
+    cpsi = 1.0;
+  if (cpsi < -1.0)
+    cpsi = -1.0;
+  const double psi = acos(cpsi);
+  const double Rkm = 149597870.7 * R;
+  const double i = atan2(Rkm * sin(psi), dm - Rkm * cpsi);
+  const moonData_t r{(int32_t)dl, (1.0 + cos(i)) / 2.0};
+  return r;
+}
+
+// M8AX - Fase lunar a partir de un epoch en UTC ( en este fichero ya se le resta la zona horaria antes de llamar )
+static moonData_t m8axFaseLuna(uint32_t ep)
+{
+  const double utc = (double)ep; // ya llega en UTC
+  const double jd = utc / 86400.0 + 2440587.5;
+  const double y = 2000.0 + (jd - 2451545.0) / 365.2425;
+  double dT; // TT - UT en segundos ( Espenak y Meeus )
+  if (y < 2050.0)
   {
-    dl = e - .016718 * sin(e) - x;
-    e = e - dl / (1 - .016718 * cos(e));
-  } while (fabs(dl) >= 1e-12);
-  v = 360 / PI * atan(1.01686011182 * tan(e / 2));
-  l = v + 282.596403;
-  i = l / 360;
-  l = l - i * 360.0;
-  return l;
-}
-
-static double _moon_position(const double &j, const double &ls)
-{
-  double ms, l, mm, ev, sms, ae, ec;
-  int32_t i;
-  ms = 0.985647332099 * j - 3.762863;
-  ms += (ms < 0) ? 360.0 : 0;
-  l = 13.176396 * j + 64.975464;
-  i = l / 360;
-  l = l - i * 360.0;
-  l += (l < 0) ? 360 : 0;
-  mm = l - 0.1114041 * j - 349.383063;
-  i = mm / 360;
-  mm -= i * 360.0;
-  ev = 1.2739 * sin((2 * (l - ls) - mm) * DEG_TO_RAD);
-  sms = sin(ms * DEG_TO_RAD);
-  ae = 0.1858 * sms;
-  mm += ev - ae - 0.37 * sms;
-  ec = 6.2886 * sin(mm * DEG_TO_RAD);
-  l += ev + ec - ae + 0.214 * sin(2 * mm * DEG_TO_RAD);
-  l = 0.6583 * sin(2 * (l - ls) * DEG_TO_RAD) + l;
-  return l;
-}
-
-moonData_t moonPhase::_getPhase(const int32_t year, const int32_t month, const int32_t day, const double &hour)
-{
-  const double j{_Julian(year, month, (double)day + hour / 24.0) - 2444238.5};
-  const double ls{_sun_position(j)};
-  const double lm{_moon_position(j, ls)};
-  double angle = lm - ls;
-  angle += (angle < 0) ? 360 : 0;
-  const moonData_t returnValue{
-      (int32_t)angle,
-      (1.0 - cos((lm - ls) * DEG_TO_RAD)) / 2};
-  return returnValue;
+    const double t = y - 2000.0;
+    dT = 62.92 + 0.32217 * t + 0.005589 * t * t;
+  }
+  else
+  {
+    const double u = (y - 1820.0) / 100.0;
+    dT = -20.0 + 32.0 * u * u - (y < 2150.0 ? 0.5628 * (2150.0 - y) : 0.0);
+  }
+  return m8axFaseLunaJDE(jd + dT / 86400.0);
 }
 
 void obtenerNoticias()
@@ -929,11 +1046,11 @@ static void solHora(char *o, double t)
 static void calcSol(double lat, double lng)
 {
   salidaypuesta[0] = 0;
-  time_t epoch = (time_t)timeClient.getEpochTime();
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
   if (epoch < 1700000000) // reloj sin poner
     return;
   struct tm ti;
-  localtime_r(&epoch, &ti);
+  m8axGmtime((uint32_t)epoch, &ti);
   int year = ti.tm_year + 1900, month = ti.tm_mon + 1, day = ti.tm_mday;
   int a = (14 - month) / 12;
   int y = year + 4800 - a;
@@ -1944,11 +2061,8 @@ uint32_t segundosDesdeCompilacion()
   char fechaHoraCompilacion[25];
   snprintf(fechaHoraCompilacion, sizeof(fechaHoraCompilacion), "%s %s", __DATE__, __TIME__);
   strptime(fechaHoraCompilacion, "%b %d %Y %H:%M:%S", &compileTime);
-  time_t compiledEpoch = mktime(&compileTime);
-  unsigned long epochTime = timeClient.getEpochTime();
-  time_t epoch = (time_t)epochTime;
-  struct tm *timeinfo = localtime(&epoch);
-  time_t currentEpoch = mktime(timeinfo);
+  uint32_t compiledEpoch = m8axMktime(&compileTime);
+  uint32_t currentEpoch = (uint32_t)timeClient.getEpochTime();
   if (currentEpoch < compiledEpoch)
     return 0;
   return (uint32_t)(currentEpoch - compiledEpoch);
@@ -2114,14 +2228,11 @@ std::string obtenerDiaSemana(const std::string &fecha)
   int dia = 1, mes = 1, anio = 1970;
   if (sscanf(fecha.c_str(), "%d/%d/%d", &dia, &mes, &anio) != 3)
     return "???";
-  std::tm t = {};
-  t.tm_mday = dia;
-  t.tm_mon = mes - 1;
-  t.tm_year = anio - 1900;
-  std::mktime(&t);
-  if (t.tm_wday < 0 || t.tm_wday > 6)
-    return "???";
-  return diasem[t.tm_wday];
+  const int32_t dd = m8axDiasDesdeCivil(anio, mes, dia); // sin time_t: vale tambien despues de 2038
+  int wd = (4 + dd) % 7;
+  if (wd < 0)
+    wd += 7;
+  return diasem[wd];
 }
 
 String lunitaporc(String currentDate, String currentTime)
@@ -2143,18 +2254,18 @@ String lunitaporc(String currentDate, String currentTime)
   timeinfo.tm_sec = segundo;      // Segundos
   timeinfo.tm_isdst = -1;         // Automático DST
 
-  // Convertir a time_t
-  time_t cadenaDeTiempo = mktime(&timeinfo);
+  // Convertir a epoch sin signo (sin time_t, vale despues de 2038)
+  uint32_t cadenaDeTiempo = m8axMktime(&timeinfo);
 
   // Obtener fase de la luna
-  moon = mymoonPhase.getPhase(cadenaDeTiempo);
+  moon = m8axFaseLuna(cadenaDeTiempo - (uint32_t)(3600L * Settings.Timezone));
   double porcentajeIluminado = moon.percentLit * 100;
 
   // Formatear texto
   char porcentajeTexto[10];
-  snprintf(porcentajeTexto, sizeof(porcentajeTexto), "%.2f%%", porcentajeIluminado);
+  snprintf(porcentajeTexto, sizeof(porcentajeTexto), "%.3f%%", porcentajeIluminado);
 
-  return "Luna Iluminada Al - " + String(porcentajeTexto);
+  return "Luna Ilu. Al - " + String(porcentajeTexto);
 }
 
 #include <new>
@@ -2183,12 +2294,19 @@ static uint8_t sdFallosN = 0;       // fallos seguidos de "no hay tarjeta": solo
  *   y el servidor web no la enseña.
  *
  **************************************************************************/
+static const uint32_t M8AX_SALTO_56A = 1767225600UL; // 56 años = 20454 dias ( 2 ciclos de 28: mismo calendario ). Reloj de la SD valido hasta 2094
 static void sdPonHora()
 {
-  time_t ahora = (time_t)timeClient.getEpochTime();
-  if (ahora < 1700000000)
+  uint32_t ahora = (uint32_t)timeClient.getEpochTime();
+  if (ahora < 1700000000UL)
     return;
-  struct timeval tv = {ahora, 0};
+  // Reloj del sistema (solo lo usa la SD para la fecha de los archivos): time_t llega a 2147483647 ( 19/01/2038 ).
+  // Despues de esa fecha se le restan 56 años: el calendario se repite igual ( mismos dias de la semana y bisiestos ),
+  // asi la fecha de los archivos sigue avanzando en vez de dar la vuelta a 1901. webFecha() los suma de nuevo al mostrarlos.
+  // Los nombres de archivo salen de m8axGmtime, no de aqui.
+  struct timeval tv;
+  tv.tv_sec = (time_t)((ahora > 0x7FFFFFFFUL) ? (ahora - M8AX_SALTO_56A) : ahora);
+  tv.tv_usec = 0;
   settimeofday(&tv, NULL);
 }
 
@@ -2303,13 +2421,15 @@ String sdEspacioTexto()
 
 bool sdGuardaTelegram(const String &texto)
 {
-  time_t epoch = (time_t)timeClient.getEpochTime();
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
   if (epoch < 1700000000) // aun sin hora de internet, no se guarda
   {
     Serial.println("M8AX - SD: Aún Sin Hora De Internet, No Se Guarda...");
     return false;
   }
-  struct tm *ti = localtime(&epoch);
+  struct tm ti_buf;
+  m8axGmtime((uint32_t)epoch, &ti_buf);
+  struct tm *ti = &ti_buf;
   const int anio = ti->tm_year + 1900, mes = ti->tm_mon, dia = ti->tm_mday;
   static const char *MESES[12] = {"Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"};
   const size_t esperado = texto.length() + 2;
@@ -2574,10 +2694,13 @@ static void webTam(char *o, size_t n, uint64_t b)
 static void webFecha(char *o, size_t n, time_t t)
 {
   o[0] = 0;
-  if (t < 1000000000)
-    return; // reloj sin poner
+  if (t < 347155200) // antes del 01/01/1981: reloj sin poner (FAT sin hora = 1980). Los archivos de despues de 2038 se guardan desfasados 56 años ( 1982 en adelante ) y deben pasar
+    return;
+  uint32_t ut = (uint32_t)t;
+  if (ut < 1735689600UL) // antes del 01/01/2025 no puede ser real: es un archivo guardado despues de 2038 ( ver sdPonHora )
+    ut += M8AX_SALTO_56A;
   struct tm tm;
-  localtime_r(&t, &tm);
+  m8axGmtime(ut, &tm);
   strftime(o, n, "%d/%m/%y %H:%M", &tm);
 }
 
@@ -2994,17 +3117,38 @@ void wxHistMuestrea(void);
 
 String cifrasTelegram();
 
+static int numSemana(uint32_t epochLocal)
+{
+  // Semana ISO ( igual que strftime %V ) sin time_t: vale tambien para despues de 2038
+  struct tm t;
+  m8axGmtime(epochLocal, &t);
+  const int anio = t.tm_year + 1900;
+  const int wd = (t.tm_wday + 6) % 7; // lunes = 0 ... domingo = 6
+  auto p = [](int a) -> int
+  { return (a + a / 4 - a / 100 + a / 400) % 7; };
+  auto semanasDelAnio = [&](int y) -> int
+  { return (p(y) == 4 || p(y - 1) == 3) ? 53 : 52; };
+  int sem = (t.tm_yday - wd + 10) / 7;
+  if (sem < 1)
+    return semanasDelAnio(anio - 1);
+  if (sem > semanasDelAnio(anio))
+    return 1;
+  return sem;
+}
+
 bool recopilaTelegram()
 {
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a una estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (1 a 12)
-  int anio = timeinfo->tm_year + 1900;                 // Año (por defecto es desde 1900)
-  int horita = timeinfo->tm_hour;                      // Hora
-  int minutitos = timeinfo->tm_min;                    // Minutos
-  int segundos = timeinfo->tm_sec;                     // Segundos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a una estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (1 a 12)
+  int anio = timeinfo->tm_year + 1900; // Año (por defecto es desde 1900)
+  int horita = timeinfo->tm_hour;      // Hora
+  int minutitos = timeinfo->tm_min;    // Minutos
+  int segundos = timeinfo->tm_sec;     // Segundos
   int indice = esp_random() % 6;
   // Formatear la hora en "00:00:00"
   char horaFormateada[9];
@@ -3032,6 +3176,7 @@ bool recopilaTelegram()
   char u4digits[5];
   sprintf(u4digits, "%02X%02X", mac[4], mac[5]);
   std::string quediase = obtenerDiaSemana(std::string(fechaFormateada));
+  String numdesemana = convertirARomanos(numSemana(epoch));
   String cadenaEnvio;
   cadenaEnvio.reserve(4000);
   cadenaEnvio = "";
@@ -3065,7 +3210,7 @@ bool recopilaTelegram()
     cadenaEnvio += String(" | ") + salidaypuesta;
     Serial.printf("M8AX - %s\n", salidaypuesta);
   }
-  cadenaEnvio += String(" | UTC ") + ((zonilla >= 0) ? "+" : "") + String(zonilla) + " | " + LUNAP + "\n";
+  cadenaEnvio += String(" | UTC ") + ((zonilla >= 0) ? "+" : "") + String(zonilla) + " | " + LUNAP + String(" | Sem - ") + numdesemana + "\n";
   cadenaEnvio += "Tiempo Minando - " + (mineria.timeMining.substring(0, mineria.timeMining.indexOf(" ")).length() == 1 ? "0" + mineria.timeMining.substring(0, mineria.timeMining.indexOf(" ")) : mineria.timeMining.substring(0, mineria.timeMining.indexOf(" "))) + " Días" + mineria.timeMining.substring(mineria.timeMining.indexOf(" ") + 1) + "\n";
   cadenaEnvio += "HR Actual - " + mineria.currentHashRate + " KH/s ( MAX - " + String(maxkh) + " | MIN - " + String(minkh) + " )\n";
   cadenaEnvio += "Temp. De CPU - " + mineria.temp + "° ( MAX - " + String(maxtemp) + "° | MIN - " + String(mintemp) + "° ) | " + obtenerEstadoTemperatura(mineria.temp.toInt()) + "\n";
@@ -3284,10 +3429,11 @@ void esp32_2432S028R_AlternateScreenState(void)
   }
 }
 
+static volatile bool giroPendiente = false;
+
 void esp32_2432S028R_AlternateRotation(void)
 {
-  tft.setRotation(flipRotation(tft.getRotation()));
-  hasChangedScreen = true;
+  giroPendiente = true; // el giro lo hace la tarea que dibuja la pantalla
 }
 
 bool bottomScreenBlue = true;
@@ -3891,17 +4037,19 @@ void esp32_2432S028R_MinerScreen(unsigned long mElapsed)
   mineria = getMiningData(mElapsed);
   detectar = 0;
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a una estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (1 a 12)
-  int anio = timeinfo->tm_year + 1900;                 // Año (por defecto es desde 1900)
-  int horita = timeinfo->tm_hour;                      // Hora
-  int minutitos = timeinfo->tm_min;                    // Minutos
-  int segundos = timeinfo->tm_sec;                     // Segundos
-  int wday = timeinfo->tm_wday;                        // Día semana 0 - 6
-  int diaSemana = wday == 0 ? 7 : wday;                // Si es domingo (0), lo cambiamos a 7
-  int diaDelAno = timeinfo->tm_yday;                   // Día del año 0 - 366
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf;  // Convertir a una estructura de fecha y hora
+  int dia = timeinfo->tm_mday;          // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;       // Mes (1 a 12)
+  int anio = timeinfo->tm_year + 1900;  // Año (por defecto es desde 1900)
+  int horita = timeinfo->tm_hour;       // Hora
+  int minutitos = timeinfo->tm_min;     // Minutos
+  int segundos = timeinfo->tm_sec;      // Segundos
+  int wday = timeinfo->tm_wday;         // Día semana 0 - 6
+  int diaSemana = wday == 0 ? 7 : wday; // Si es domingo (0), lo cambiamos a 7
+  int diaDelAno = timeinfo->tm_yday;    // Día del año 0 - 366
   int segundosDelDia = horita * 3600 + minutitos * 60 + segundos;
   uint32_t segundosDelAno = diaDelAno * 86400 + segundosDelDia, segundosTotalesDelAno = esBisiesto(anio) ? 366 * 86400 : 365 * 86400;
   tft.setTextFont(1);
@@ -4060,15 +4208,17 @@ void esp32_2432S028R_ClockScreen(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a una estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (1 a 12)
-  int anio = timeinfo->tm_year + 1900;                 // Año (por defecto es desde 1900)
-  int diaDelAno = timeinfo->tm_yday;                   // 0-365
-  int horita = timeinfo->tm_hour;                      // Hora
-  int minutitos = timeinfo->tm_min;                    // Minutos
-  int segundos = timeinfo->tm_sec;                     // Segundos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a una estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (1 a 12)
+  int anio = timeinfo->tm_year + 1900; // Año (por defecto es desde 1900)
+  int diaDelAno = timeinfo->tm_yday;   // 0-365
+  int horita = timeinfo->tm_hour;      // Hora
+  int minutitos = timeinfo->tm_min;    // Minutos
+  int segundos = timeinfo->tm_sec;     // Segundos
   int segundosDelDia = horita * 3600 + minutitos * 60 + segundos;
   uint32_t segundosDelAno = diaDelAno * 86400 + segundosDelDia, segundosTotalesDelAno = esBisiesto(anio) ? 366 * 86400 : 365 * 86400;
   // Formatear la hora en "00:00:00"
@@ -4161,13 +4311,15 @@ void esp32_2432S028R_m8axScreen2(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (0 a 11) -> +1
-  int anio = timeinfo->tm_year + 1900;                 // Año desde 1900
-  int horita = timeinfo->tm_hour;                      // Hora
-  int minutitos = timeinfo->tm_min;                    // Minutos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (0 a 11) -> +1
+  int anio = timeinfo->tm_year + 1900; // Año desde 1900
+  int horita = timeinfo->tm_hour;      // Hora
+  int minutitos = timeinfo->tm_min;    // Minutos
   // Formatear fecha dd/mm/aaaa
   char fecha[11]; // "dd/mm/aaaa" + null terminator
   sprintf(fecha, "%02d/%02d/%04d", dia, mes, anio);
@@ -4211,14 +4363,16 @@ void RelojDeNumeros(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (0 a 11) -> +1
-  int anio = timeinfo->tm_year + 1900;                 // Año desde 1900
-  int horas = timeinfo->tm_hour;                       // Hora
-  int minutos = timeinfo->tm_min;                      // Minutos
-  int segundos = timeinfo->tm_sec;                     // Segundos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (0 a 11) -> +1
+  int anio = timeinfo->tm_year + 1900; // Año desde 1900
+  int horas = timeinfo->tm_hour;       // Hora
+  int minutos = timeinfo->tm_min;      // Minutos
+  int segundos = timeinfo->tm_sec;     // Segundos
   detectar2 = 0;
   // Formatear fecha dd/mm/aaaa
   char fecha[11]; // "dd/mm/aaaa" + null terminator
@@ -4396,8 +4550,10 @@ void esp32_2432S028R_m8axScreen1(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a estructura de tiempo local
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
   int dia = timeinfo->tm_mday;
   int mes = timeinfo->tm_mon + 1;
   int anio = timeinfo->tm_year + 1900;
@@ -4407,11 +4563,11 @@ void esp32_2432S028R_m8axScreen1(unsigned long mElapsed)
   int millonario = atoi(mineria.valids.c_str());
   int segundosDelDia = (hora * 3600) + (minuto * 60) + segundo;
   moonData_t moon;
-  time_t cadenaDeTiempo = mktime(timeinfo);
-  moon = mymoonPhase.getPhase(cadenaDeTiempo);
+  uint32_t cadenaDeTiempo = (uint32_t)epochTime; // el epoch ya lleva el offset de zona, igual que antes con mktime(localtime(epoch))
+  moon = m8axFaseLuna(cadenaDeTiempo - (uint32_t)(3600L * Settings.Timezone));
   double porcentajeIluminado = moon.percentLit * 100;
   char porcentajeTexto[10];
-  snprintf(porcentajeTexto, sizeof(porcentajeTexto), "%.2f%%", porcentajeIluminado);
+  snprintf(porcentajeTexto, sizeof(porcentajeTexto), "%.3f%%", porcentajeIluminado);
   String textoFinal = String(porcentajeTexto);
   int horis = hora;
   int minutis = minuto;
@@ -4585,13 +4741,15 @@ void tDisplay_m8axScreen5(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (0 a 11) -> +1
-  int anio = timeinfo->tm_year + 1900;                 // Año desde 1900
-  int horita = timeinfo->tm_hour;                      // Hora
-  int minutitos = timeinfo->tm_min;                    // Minutos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (0 a 11) -> +1
+  int anio = timeinfo->tm_year + 1900; // Año desde 1900
+  int horita = timeinfo->tm_hour;      // Hora
+  int minutitos = timeinfo->tm_min;    // Minutos
   // Formatear fecha dd/mm/aaaa
   char fecha[11]; // "dd/mm/aaaa" + null terminator
   sprintf(fecha, "%02d/%02d/%04d", dia, mes, anio);
@@ -4674,11 +4832,13 @@ void tDisplay_m8axScreen6(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (0 a 11) -> +1
-  int anio = timeinfo->tm_year + 1900;                 // Año desde 1900
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (0 a 11) -> +1
+  int anio = timeinfo->tm_year + 1900; // Año desde 1900
   // Formatear fecha dd/mm/aaaa
   char fecha[11]; // "dd/mm/aaaa" + null terminator
   sprintf(fecha, "%02d/%02d/%04d", dia, mes, anio);
@@ -4764,14 +4924,16 @@ void tDisplay_m8axScreen7(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (0 a 11) -> +1
-  int anio = timeinfo->tm_year + 1900;                 // Año desde 1900
-  int horita = timeinfo->tm_hour;                      // Hora
-  int minutitos = timeinfo->tm_min;                    // Minutos
-  int segundos = timeinfo->tm_sec;                     // Segundos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (0 a 11) -> +1
+  int anio = timeinfo->tm_year + 1900; // Año desde 1900
+  int horita = timeinfo->tm_hour;      // Hora
+  int minutitos = timeinfo->tm_min;    // Minutos
+  int segundos = timeinfo->tm_sec;     // Segundos
   Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
   if (hasChangedScreen)
@@ -5130,14 +5292,16 @@ void tDisplay_m8axScreenMegaNerd(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (0 a 11) -> +1
-  int anio = timeinfo->tm_year + 1900;                 // Año desde 1900
-  int horita = timeinfo->tm_hour;                      // Hora
-  int minutitos = timeinfo->tm_min;                    // Minutos
-  int segundos = timeinfo->tm_sec;                     // Segundos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (0 a 11) -> +1
+  int anio = timeinfo->tm_year + 1900; // Año desde 1900
+  int horita = timeinfo->tm_hour;      // Hora
+  int minutitos = timeinfo->tm_min;    // Minutos
+  int segundos = timeinfo->tm_sec;     // Segundos
   // Formatear fecha dd/mm/aaaa
   char fecha[11]; // "dd/mm/aaaa" + null terminator
   sprintf(fecha, "%02d/%02d/%04d", dia, mes, anio);
@@ -5296,14 +5460,16 @@ void esp32_2432S028R_BTCprice(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (0 a 11) -> +1
-  int anio = timeinfo->tm_year + 1900;                 // Año desde 1900
-  int hora = timeinfo->tm_hour;                        // Hora
-  int minuto = timeinfo->tm_min;                       // Minutos
-  int segundo = timeinfo->tm_sec;                      // Segundos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (0 a 11) -> +1
+  int anio = timeinfo->tm_year + 1900; // Año desde 1900
+  int hora = timeinfo->tm_hour;        // Hora
+  int minuto = timeinfo->tm_min;       // Minutos
+  int segundo = timeinfo->tm_sec;      // Segundos
   int segundosDelDia = hora * 3600 + minuto * 60 + segundo;
   detectar2 = 0;
   tft.setTextFont(1);
@@ -5399,15 +5565,17 @@ void tDisplay_granHash(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (0 a 11) -> +1
-  int diaDelAno = timeinfo->tm_yday;                   // 0-365
-  int anio = timeinfo->tm_year + 1900;                 // Año desde 1900
-  int hora = timeinfo->tm_hour;                        // Hora
-  int minuto = timeinfo->tm_min;                       // Minutos
-  int segundo = timeinfo->tm_sec;                      // Segundos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (0 a 11) -> +1
+  int diaDelAno = timeinfo->tm_yday;   // 0-365
+  int anio = timeinfo->tm_year + 1900; // Año desde 1900
+  int hora = timeinfo->tm_hour;        // Hora
+  int minuto = timeinfo->tm_min;       // Minutos
+  int segundo = timeinfo->tm_sec;      // Segundos
   int segundosDelDia = hora * 3600 + minuto * 60 + segundo;
   uint32_t segundosDelAno = diaDelAno * 86400 + segundosDelDia, segundosTotalesDelAno = esBisiesto(anio) ? 366 * 86400 : 365 * 86400;
   // Formatear la hora
@@ -6043,7 +6211,7 @@ void esp32_2432S028R_PongScreen(unsigned long mElapsed)
     }
 
     // ---- IA ----
-    bool serving = (now < pg.serveAt);
+    bool serving = (!m8axPlazoVencido(now, pg.serveAt));
     pongMoveAI(pg.lp, !serving && pg.vx < 0, PONG_LX + PONG_PW, pg.lerr, dt);
     pongMoveAI(pg.rp, !serving && pg.vx > 0, PONG_RX - PONG_BS, pg.rerr, dt);
 
@@ -6075,7 +6243,7 @@ void esp32_2432S028R_PongScreen(unsigned long mElapsed)
     }
 
     // ---- LEDs: golpe de pala -> todos a tope y se apagan enseguida ----
-    if (ledApagarEn && now >= ledApagarEn)
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
     {
       pongLeds(false);
       ledApagarEn = 0;
@@ -6144,8 +6312,10 @@ void esp32_2432S028R_PongScreen(unsigned long mElapsed)
                mineria.currentHashRate.c_str());
 
       // Actualizar hora
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
 
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d",
                ti->tm_hour, ti->tm_min, ti->tm_sec);
@@ -6397,14 +6567,14 @@ void esp32_2432S028R_LifeScreen(unsigned long mElapsed)
     }
 
     // ---- LEDs: destello corto cuando se siembra una vida nueva ----
-    if (ledApagarEn && now >= ledApagarEn)
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
     {
       pongLeds(false);
       ledApagarEn = 0;
     }
 
     // ---- Reinicio: tras la pausa se siembra otra vida ----
-    if (lf.needSeed && now >= lf.pauseUntil)
+    if (lf.needSeed && m8axPlazoVencido(now, lf.pauseUntil))
     {
       lifeSeed();
       lifeDrawCells(true);
@@ -6861,18 +7031,18 @@ void esp32_2432S028R_KrakoutScreen(unsigned long mElapsed)
     }
 
     // ---- LEDs: se apagan solos tras el destello ----
-    if (ledApagarEn && now >= ledApagarEn)
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
     {
       pongLeds(false);
       ledApagarEn = 0;
     }
 
-    bool serving = (now < bk.serveAt);
+    bool serving = (!m8axPlazoVencido(now, bk.serveAt));
 
     // ---- Nivel completado: pausa y nivel nuevo ----
     if (bk.clearUntil)
     {
-      if (now >= bk.clearUntil)
+      if (m8axPlazoVencido(now, bk.clearUntil))
       {
         bk.clearUntil = 0;
         bk.level++;
@@ -7063,6 +7233,9 @@ void esp32_2432S028R_KrakoutScreen(unsigned long mElapsed)
  *   Los paneles de los lados enseñan el color de cada CPU, quién está pensando, el balance de material y
  *   sus últimas jugadas en notación algebraica (C = caballo, A = alfil, T = torre, D = dama, R = rey).
  *   La última jugada y el rey en jaque se marcan en el tablero.
+ *
+ *   Para activarla solo hay que meter esp32_2432S028R_AjedrezScreen en el array
+ *   esp32_2432S028RCyclicScreens[] y pegar este bloque antes de ese array (encima de analiCadaSegundo vale).
  *
  *   El motor (todo lo que hay entre ">>> MOTOR" y "<<< MOTOR") no toca la pantalla para nada, así que se
  *   puede probar en el PC aparte. Pasa el perft en 6 posiciones de referencia, que es la prueba de que las
@@ -8830,7 +9003,7 @@ void esp32_2432S028R_AjedrezScreen(unsigned long mElapsed)
     // ---- Partida ----
     if (ch.estado == 0)
     {
-      if (now >= ch.siguiente)
+      if (m8axPlazoVencido(now, ch.siguiente))
       {
         ChMove m;
         if (chElegir(ch.g, m, CH_PROF, CH_TIEMPO_MS, ch.hist, ch.nHist))
@@ -8856,8 +9029,10 @@ void esp32_2432S028R_AjedrezScreen(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -9502,7 +9677,7 @@ void esp32_2432S028R_TetrisScreen(unsigned long mElapsed)
     // ---- Partida ----
     if (!tt.estado)
     {
-      if (now >= siguiente)
+      if (m8axPlazoVencido(now, siguiente))
       {
         ttPaso(b);
         siguiente = millis() + ttPasoMs();
@@ -9522,8 +9697,10 @@ void esp32_2432S028R_TetrisScreen(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -10021,7 +10198,7 @@ void tDisplay_Primos(unsigned long mElapsed)
 
     if (pm.fase != 2)
     {
-      if (now >= siguiente)
+      if (m8axPlazoVencido(now, siguiente))
       {
         pmPaso();
         siguiente = millis() + pmPasoMs();
@@ -10035,8 +10212,10 @@ void tDisplay_Primos(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -10535,7 +10714,7 @@ void esp32_2432S028R_CifrasScreen(unsigned long mElapsed)
     cf.init = true;
     cf.tiene = false;
     cf.ac = cf.fa = 0;
-    cf.nextAt = 0;
+    cf.nextAt = millis();
     cifRate = 0.0f;
     cifWinN = 0;
     cifSolveUs = 0;
@@ -10556,8 +10735,10 @@ void esp32_2432S028R_CifrasScreen(unsigned long mElapsed)
   char horaStr[9];
   snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
   {
-    time_t ep = (time_t)timeClient.getEpochTime();
-    struct tm *ti = localtime(&ep);
+    uint32_t ep = (uint32_t)timeClient.getEpochTime();
+    struct tm ti_buf;
+    m8axGmtime((uint32_t)ep, &ti_buf);
+    struct tm *ti = &ti_buf;
     snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
   }
   cifDrawTop(horaStr, hashStr);
@@ -10592,7 +10773,7 @@ void esp32_2432S028R_CifrasScreen(unsigned long mElapsed)
     }
 
     // ---- Cuenta nueva (la busqueda cede CPU con vTaskDelay, no bloquea al minero) ----
-    if (now >= cf.nextAt)
+    if (m8axPlazoVencido(now, cf.nextAt))
     {
       unsigned long t0 = micros();
       cifNuevaCuenta();
@@ -10637,8 +10818,10 @@ void esp32_2432S028R_CifrasScreen(unsigned long mElapsed)
       lastMining = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t ep = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&ep);
+      uint32_t ep = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)ep, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       cifDrawTop(horaStr, hashStr);
       unsigned long dtW = now - cifWinT;
@@ -10852,7 +11035,7 @@ void esp32_2432S028R_RainScreen(unsigned long mElapsed)
       break;
     }
 
-    if (ledApagarEn && now >= ledApagarEn)
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
     {
       pongLeds(false);
       ledApagarEn = 0;
@@ -10862,7 +11045,7 @@ void esp32_2432S028R_RainScreen(unsigned long mElapsed)
     for (int c = 0; c < RAIN_COLS; c++)
     {
       RainCol &d = rainCols[c];
-      if (now < d.nextAt)
+      if (!m8axPlazoVencido(now, d.nextAt))
         continue;
       if (!d.active)
       {
@@ -11357,7 +11540,7 @@ void esp32_2432S028R_SnakeScreen(unsigned long mElapsed)
     // ---- Partida ----
     if (!snkM->estado)
     {
-      if (now >= siguiente)
+      if (m8axPlazoVencido(now, siguiente))
       {
         snkPaso();
         siguiente = millis() + SNK_PASO_MS;
@@ -11376,8 +11559,10 @@ void esp32_2432S028R_SnakeScreen(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -11502,7 +11687,7 @@ static const uint16_t GAL_COL[GAL_ROWS] = {TFT_MAGENTA, TFT_ORANGE, TFT_CYAN, TF
 static void galLed(bool r, bool g, bool b, uint16_t ms, uint8_t prio)
 {
   unsigned long now = millis();
-  if (galM->ledOff && now < galM->ledOff && prio < galM->ledPrio)
+  if (galM->ledOff && !m8axPlazoVencido(now, galM->ledOff) && prio < galM->ledPrio)
     return;
   digitalWrite(LED_PIN, r ? LOW : HIGH);
   digitalWrite(LED_PIN_G, g ? LOW : HIGH);
@@ -11777,7 +11962,7 @@ static void galIA(unsigned long now)
       int d = a->x + 6 + lead - cx;
       if (abs(d) > 3)
         dir = (d > 0) ? 1 : -1;
-      if (abs(d) <= 5 && now >= galM->disparoAt)
+      if (abs(d) <= 5 && m8axPlazoVencido(now, galM->disparoAt))
         galDisparo();
     }
   }
@@ -11848,7 +12033,7 @@ static void galFrame(unsigned long now)
   }
 
   int cx = galM->nx + 6;
-  bool vulnerable = (galM->estado == 0 && now >= galM->inmuneHasta);
+  bool vulnerable = (galM->estado == 0 && m8axPlazoVencido(now, galM->inmuneHasta));
 
   for (int i = 0; i < GAL_N; i++)
   {
@@ -11909,7 +12094,7 @@ static void galFrame(unsigned long now)
     }
   }
 
-  if (galM->estado != 3 && now >= galM->picadoAt)
+  if (galM->estado != 3 && m8axPlazoVencido(now, galM->picadoAt))
   {
     int picando = 0;
     for (int i = 0; i < GAL_N; i++)
@@ -11943,7 +12128,7 @@ static void galFrame(unsigned long now)
   {
     if (galM->estado == 0)
       galIA(now);
-    uint16_t col = (now < galM->inmuneHasta) ? TFT_CYAN : TFT_WHITE;
+    uint16_t col = (!m8axPlazoVencido(now, galM->inmuneHasta)) ? TFT_CYAN : TFT_WHITE;
     if (galM->nx != galM->nxPintada || col != galM->nCol)
     {
       tft.fillRect(galM->nxPintada, GAL_SHIPY, GAL_SW, GAL_SH, TFT_BLACK);
@@ -12099,14 +12284,14 @@ void esp32_2432S028R_GalaxianScreen(unsigned long mElapsed)
       lastAutoChange = millis();
       break;
     }
-    if (galM->ledOff && now >= galM->ledOff)
+    if (galM->ledOff && m8axPlazoVencido(now, galM->ledOff))
     {
       pongLeds(false);
       galM->ledOff = 0;
       galM->ledPrio = 0;
     }
 
-    if (now >= siguiente)
+    if (m8axPlazoVencido(now, siguiente))
     {
       galFrame(now);
       siguiente = millis() + GAL_FRAME_MS;
@@ -12118,8 +12303,10 @@ void esp32_2432S028R_GalaxianScreen(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -12265,8 +12452,10 @@ static const char *BAN_DIAS[7] = {"DOMINGO", "LUNES", "MARTES", "MIERCOLES", "JU
 static void banMensaje(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
-  time_t epoch = (time_t)timeClient.getEpochTime();
-  struct tm *ti = localtime(&epoch);
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+  struct tm ti_buf;
+  m8axGmtime((uint32_t)epoch, &ti_buf);
+  struct tm *ti = &ti_buf;
   int n = snprintf(banM->msg, BAN_MSG_MAX, "M8AX - %02d/%02d/%04d - %s - %02d:%02d:%02d",
                    ti->tm_mday, ti->tm_mon + 1, ti->tm_year + 1900, BAN_DIAS[ti->tm_wday],
                    ti->tm_hour, ti->tm_min, ti->tm_sec);
@@ -12893,12 +13082,12 @@ void esp32_2432S028R_FractalScreen(unsigned long mElapsed)
       break;
     }
 
-    if (ledApagarEn && now >= ledApagarEn)
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
     {
       pongLeds(false);
       ledApagarEn = 0;
     }
-    if (fr.paso < FRAC_H && !ledApagarEn && now >= ledSigue)
+    if (fr.paso < FRAC_H && !ledApagarEn && m8axPlazoVencido(now, ledSigue))
     {
       fracLedEtapa(fr.paso);
       ledApagarEn = now + 60;
@@ -12919,7 +13108,7 @@ void esp32_2432S028R_FractalScreen(unsigned long mElapsed)
         ledApagarEn = millis() + 150;
       }
     }
-    else if (now >= fr.holdHasta) // toca otro fractal nuevo
+    else if (m8axPlazoVencido(now, fr.holdHasta)) // toca otro fractal nuevo
     {
       fracNuevo();
       tft.fillRect(0, 0, 320, FRAC_H, TFT_BLACK);
@@ -13290,7 +13479,7 @@ void esp32_2432S028R_GalaxiasScreen(unsigned long mElapsed)
     }
 
     // ---- LEDs: apagado del destello que toque ----
-    if (ledApagarEn && now >= ledApagarEn)
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
     {
       pongLeds(false);
       ledApagarEn = 0;
@@ -13298,7 +13487,7 @@ void esp32_2432S028R_GalaxiasScreen(unsigned long mElapsed)
 
     // ---- LED latido: destello corto cada 400 ms, color según lo avanzada que va la simulación ----
     // azul (primer tercio), verde (segundo), amarillo (último). El LED es activo en LOW.
-    if (!ledApagarEn && now >= ledSigue)
+    if (!ledApagarEn && m8axPlazoVencido(now, ledSigue))
     {
       int fase = (int)((uint64_t)nbd->pasos * 3 / NBD_PASOS_MAX);
       if (fase > 2)
@@ -13584,12 +13773,12 @@ static void dmUpdate(uint32_t now, float dt)
   for (int i = 0; i < DM_NEN; i++)
   {
     DmEn &e = d.en[i];
-    if (e.estado == 1 && (int32_t)(now - e.t) >= 0)
+    if (e.estado == 1 && m8axPlazoVencido(now, e.t))
     {
       e.estado = 2;
       e.t = now + 6000 + (esp_random() % 4000);
     }
-    else if (e.estado == 2 && (int32_t)(now - e.t) >= 0)
+    else if (e.estado == 2 && m8axPlazoVencido(now, e.t))
     {
       e.estado = 0;
       e.hp = 3;
@@ -13620,7 +13809,7 @@ static void dmUpdate(uint32_t now, float dt)
   if (obj >= 0)
   {
     d.ang += (dif > giro) ? giro : (dif < -giro ? -giro : dif);
-    if (fabsf(dif) < 0.07f && (int32_t)(now - d.disparoSig) >= 0)
+    if (fabsf(dif) < 0.07f && m8axPlazoVencido(now, d.disparoSig))
     {
       d.disparoSig = now + 300 + (esp_random() & 127);
       d.armaHasta = now + 90;
@@ -13791,7 +13980,7 @@ static void dmRender(uint32_t now)
     s.tipo = i % 3;
     int sh = 255 - (int)(ty * 22.0f);
     s.sombra = sh < 50 ? 50 : sh;
-    s.blanco = (int32_t)(e.flash - now) > 0;
+    s.blanco = !m8axPlazoVencido(now, e.flash);
     s.sangre = e.estado == 1;
     s.cl = sx - wc / 2;
     s.cr = s.cl + wc;
@@ -13808,8 +13997,8 @@ static void dmRender(uint32_t now)
   }
 
   int bob = (int)(sinf(d.paso) * 3.0f);
-  int gTop = DM_H - 58 + (bob < 0 ? -bob : bob) + ((int32_t)(d.armaHasta - now) > 0 ? 7 : 0);
-  bool fuego = (int32_t)(d.armaHasta - now) > 0;
+  int gTop = DM_H - 58 + (bob < 0 ? -bob : bob) + (!m8axPlazoVencido(now, d.armaHasta) ? 7 : 0);
+  bool fuego = !m8axPlazoVencido(now, d.armaHasta);
 
   tft.startWrite();
   for (int c = 0; c < DM_COLS; c++)
@@ -14046,7 +14235,7 @@ void esp32_2432S028R_DoomScreen(unsigned long mElapsed)
     }
 
     // ---- LEDs: apagado del destello que toque ----
-    if (ledApagarEn && now >= ledApagarEn)
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
     {
       pongLeds(false);
       ledApagarEn = 0;
@@ -15278,14 +15467,14 @@ void esp32_2432S028R_AsteroidesScreen(unsigned long mElapsed)
       lastAutoChange = millis();
       break;
     }
-    if (astM->ledOff && now >= astM->ledOff)
+    if (astM->ledOff && m8axPlazoVencido(now, astM->ledOff))
     {
       pongLeds(false);
       astM->ledOff = 0;
       astM->ledPrio = 0;
     }
 
-    if (now >= siguiente)
+    if (m8axPlazoVencido(now, siguiente))
     {
       astFrame(now);
       astTextos(false);
@@ -15298,8 +15487,10 @@ void esp32_2432S028R_AsteroidesScreen(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -15772,7 +15963,7 @@ void esp32_2432S028R_AtractoresScreen(unsigned long mElapsed)
       lastAutoChange = millis();
       break;
     }
-    if (atrM->ledOff && now >= atrM->ledOff)
+    if (atrM->ledOff && m8axPlazoVencido(now, atrM->ledOff))
     {
       pongLeds(false);
       atrM->ledOff = 0;
@@ -15807,8 +15998,10 @@ void esp32_2432S028R_AtractoresScreen(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -15934,8 +16127,10 @@ void esp32_2432S028R_monedaYdado(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   unsigned long epochTime = timeClient.getEpochTime();
-  time_t epoch = (time_t)epochTime;
-  struct tm *timeinfo = localtime(&epoch);
+  uint32_t epoch = (uint32_t)epochTime;
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf;
   char horaStr[9]; // HH:MM:SS
   snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec);
   int segundo = timeinfo->tm_sec;
@@ -16655,12 +16850,12 @@ void esp32_2432S028R_DemoScreen(unsigned long mElapsed)
     }
 
     // ---- LEDs: latido del color de cada efecto ----
-    if (ledApagarEn && now >= ledApagarEn)
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
     {
       pongLeds(false);
       ledApagarEn = 0;
     }
-    if (!ledApagarEn && now >= ledSigue)
+    if (!ledApagarEn && m8axPlazoVencido(now, ledSigue))
     {
       digitalWrite(LED_PIN, DEM_LEDC[demM->efecto][0] ? LOW : HIGH);
       digitalWrite(LED_PIN_G, DEM_LEDC[demM->efecto][1] ? LOW : HIGH);
@@ -16680,7 +16875,7 @@ void esp32_2432S028R_DemoScreen(unsigned long mElapsed)
     // ---- Un fotograma ----
     demFrame();
     frames++;
-    if (ledApagarEn && millis() >= ledApagarEn) // apagar sin esperar a la siguiente vuelta
+    if (ledApagarEn && m8axPlazoVencido(millis(), ledApagarEn)) // apagar sin esperar a la siguiente vuelta
     {
       pongLeds(false);
       ledApagarEn = 0;
@@ -17996,7 +18191,7 @@ void esp32_2432S028R_FlappyHashScreen(unsigned long mElapsed)
     unsigned long now = millis();
 
     // ---- LEDs: se apagan solos tras el destello ----
-    if (ledApagarEn && now >= ledApagarEn)
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
     {
       pongLeds(false);
       ledApagarEn = 0;
@@ -18043,7 +18238,7 @@ void esp32_2432S028R_FlappyHashScreen(unsigned long mElapsed)
       lastAutoChange = millis();
       break;
     }
-    if (now >= siguiente)
+    if (m8axPlazoVencido(now, siguiente))
     {
       uint32_t ptsAntes = fhM->puntos;
       uint8_t estAntes = fhM->estado;
@@ -18073,8 +18268,10 @@ void esp32_2432S028R_FlappyHashScreen(unsigned long mElapsed)
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
       fhPonHash((int)(mineria.currentHashRate.toFloat() + 0.5f)); // el pajaro ES el hashrate
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -19141,7 +19338,7 @@ void esp32_2432S028R_Fractal3DScreen(unsigned long mElapsed)
       lastAutoChange = millis();
       break;
     }
-    if (f3M->ledOff && now >= f3M->ledOff)
+    if (f3M->ledOff && m8axPlazoVencido(now, f3M->ledOff))
     {
       pongLeds(false);
       f3M->ledOff = 0;
@@ -19166,8 +19363,10 @@ void esp32_2432S028R_Fractal3DScreen(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -19693,9 +19892,9 @@ void esp32_2432S028R_WeatherScreen(unsigned long mElapsed)
   hasChangedScreen = false;
 
   unsigned long ahora = millis();
-  time_t epoch = (time_t)timeClient.getEpochTime();
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
   struct tm ti;
-  localtime_r(&epoch, &ti);
+  m8axGmtime((uint32_t)epoch, &ti);
   char b[40];
 
   // Cabecera: localidad, antiguedad del dato y hora
@@ -19778,8 +19977,8 @@ void esp32_2432S028R_WeatherScreen(unsigned long mElapsed)
 
   // Luna: calculo local, no necesita internet. Mismo dibujo que en las otras pantallas
   {
-    moonData_t luna = mymoonPhase.getPhase(epoch);
-    moonData_t luna2 = mymoonPhase.getPhase(epoch + 3600); // dentro de 1 hora: sirve para saber si crece
+    moonData_t luna = m8axFaseLuna(epoch - (uint32_t)(3600L * Settings.Timezone));
+    moonData_t luna2 = m8axFaseLuna(epoch - (uint32_t)(3600L * Settings.Timezone) + 3600); // dentro de 1 hora: sirve para saber si crece
     double pl = luna.percentLit * 100.0;
     bool crece = luna2.percentLit > luna.percentLit;
     char pct[12];
@@ -20247,7 +20446,7 @@ void esp32_2432S028R_HanoiScreen(unsigned long mElapsed)
 
     if (hn.fase == 4)
     {
-      if (now >= hn.hasta)
+      if (m8axPlazoVencido(now, hn.hasta))
       {
         hnNueva(HN_ALEATORIO);
         hnCampo();
@@ -20282,8 +20481,10 @@ void esp32_2432S028R_HanoiScreen(unsigned long mElapsed)
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
 
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
 
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
@@ -20575,7 +20776,7 @@ static inline bool nemSolapa(int ax, int ay, int aw, int ah, int bx, int by, int
 static void nemLed(bool r, bool g, bool b, uint16_t ms, uint8_t prio)
 {
   unsigned long now = millis();
-  if (nemM->ledOff && now < nemM->ledOff && prio < nemM->ledPrio)
+  if (nemM->ledOff && !m8axPlazoVencido(now, nemM->ledOff) && prio < nemM->ledPrio)
     return;
   digitalWrite(LED_PIN, r ? LOW : HIGH);
   digitalWrite(LED_PIN_G, g ? LOW : HIGH);
@@ -21961,14 +22162,14 @@ void esp32_2432S028R_NemesisScreen(unsigned long mElapsed)
       lastAutoChange = millis();
       break;
     }
-    if (nemM->ledOff && now >= nemM->ledOff)
+    if (nemM->ledOff && m8axPlazoVencido(now, nemM->ledOff))
     {
       pongLeds(false);
       nemM->ledOff = 0;
       nemM->ledPrio = 0;
     }
 
-    if (now >= siguiente)
+    if (m8axPlazoVencido(now, siguiente))
     {
       nemFrame(now);
       siguiente += NEM_FRAME_MS; // paso fijo: si un fotograma tarda, el siguiente no espera 30 ms mas
@@ -21982,8 +22183,10 @@ void esp32_2432S028R_NemesisScreen(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -22145,7 +22348,7 @@ static int c4Eval(uint64_t yo, uint64_t todo)
 
 static int c4Neg(uint64_t pos, uint64_t todo, int prof, int alfa, int beta, int ply)
 {
-  if ((++c4Nodos & 511) == 0 && millis() >= c4Limite)
+  if ((++c4Nodos & 511) == 0 && m8axPlazoVencido(millis(), c4Limite))
     c4Corte = true;
   if (c4Corte)
     return 0;
@@ -22371,8 +22574,10 @@ static void c4Cab(const char *hash, const char *hora)
 
 static void c4Hora(char *o)
 {
-  time_t epoch = (time_t)timeClient.getEpochTime();
-  struct tm *ti = localtime(&epoch);
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+  struct tm ti_buf;
+  m8axGmtime((uint32_t)epoch, &ti_buf);
+  struct tm *ti = &ti_buf;
   snprintf(o, 9, "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
 }
 
@@ -23129,7 +23334,7 @@ static void aqInit()
   }
   aq.crab.x = 60 + esp_random() % 200;
   aq.crab.dir = (esp_random() & 1) ? 1 : -1;
-  aq.crab.pausa = 0;
+  aq.crab.pausa = millis();
   aq.ph = 0;
   aq.lastPlant = 0;
   aq.init = true;
@@ -23174,7 +23379,7 @@ static void aqFrame(unsigned long now)
       aqAdd(r, q.cx - q.r - 1, q.cy - q.r - 1, q.cx + q.r + 2, q.cy + q.r + 2);
     if (!q.on)
     {
-      if (now >= q.wait)
+      if (m8axPlazoVencido(now, q.wait))
       {
         q.on = true;
         q.x = 8 + esp_random() % 304;
@@ -23208,7 +23413,7 @@ static void aqFrame(unsigned long now)
     AqCrab &c = aq.crab;
     AqRect r = {0, 0, 0, 0};
     aqAdd(r, (int)c.x - 15, AQ_CRABY - 10, (int)c.x + 16, AQ_CRABY + 9);
-    if (now >= c.pausa)
+    if (m8axPlazoVencido(now, c.pausa))
     {
       c.x += c.dir * 0.45f;
       if (c.x < 18)
@@ -23361,8 +23566,10 @@ void esp32_2432S028R_AcuarioScreen(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -23389,17 +23596,455 @@ void esp32_2432S028R_AcuarioScreen(unsigned long mElapsed)
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------
+//  SIMON ( repite la secuencia de colores )
+// ---------------------------------------------------------------------------------------------------------
+//  Pulsa JUGAR, mira la secuencia y repitela tocando los colores. Cada acierto añade un color mas.
+//  Tienes 10 segundos para cada toque. Arriba: < y > cambian de pantalla y LUZ apaga o enciende.
+//  Memoria: nada de heap, unos 110 bytes fijos. El record dura hasta que se reinicie el minero.
+// ---------------------------------------------------------------------------------------------------------
+
+#define SMN_SLICE_MS 5000
+#define SMN_MAX 100      // colores como mucho
+#define SMN_TIEMPO 10000 // ms para pulsar cada color
+#define SMN_W 110        // ancho de cada boton de color
+#define SMN_H 106        // alto de cada boton de color
+#define SMN_PX 230       // donde empieza el panel de la derecha
+#define SMN_PW 88
+
+enum
+{
+  SMN_PARADO,
+  SMN_PAUSA,
+  SMN_MUESTRA,
+  SMN_TURNO,
+  SMN_BIEN,
+  SMN_FIN
+};
+
+struct SmnEstado
+{
+  uint8_t fase;
+  uint8_t largo;    // colores de la secuencia actual
+  uint8_t paso;     // por cual vamos
+  uint8_t record;   // secuencia mas larga completada
+  uint8_t motivo;   // 0 fallo, 1 sin tiempo, 2 completado
+  uint8_t correcto; // el color que tocaba, para ensenarlo al fallar
+  uint8_t luz;      // 0 = ninguno encendido, 1 a 4 = color encendido
+  uint8_t parpadeos;
+  uint32_t t; // millis del ultimo cambio
+  uint8_t sec[SMN_MAX];
+};
+static SmnEstado smn; // empieza todo a cero = SMN_PARADO
+
+//                                    verde   rojo    amarillo azul
+static const uint16_t SMN_OFF[4] = {0x0320, 0x6800, 0x7BC0, 0x000E};
+static const uint16_t SMN_ON[4] = {0x07E0, 0xF800, 0xFFE0, 0x3CDF};
+
+static void smnLed(int p) // LED RGB del mismo color que el boton
+{
+  digitalWrite(LED_PIN, (p == 1 || p == 2) ? LOW : HIGH);
+  digitalWrite(LED_PIN_G, (p == 0 || p == 2) ? LOW : HIGH);
+  digitalWrite(LED_PIN_B, (p == 3) ? LOW : HIGH);
+}
+
+static void smnPad(int p, bool encendido)
+{
+  int x = 2 + (p & 1) * (SMN_W + 4);
+  int y = 23 + (p >> 1) * (SMN_H + 3);
+  tft.fillRoundRect(x, y, SMN_W, SMN_H, 14, encendido ? SMN_ON[p] : SMN_OFF[p]);
+  tft.drawRoundRect(x, y, SMN_W, SMN_H, 14, encendido ? TFT_WHITE : TFT_DARKGREY);
+  if (encendido)
+    tft.drawRoundRect(x + 1, y + 1, SMN_W - 2, SMN_H - 2, 13, TFT_WHITE);
+}
+
+static void smnApaga()
+{
+  if (smn.luz)
+  {
+    smnPad(smn.luz - 1, false);
+    smn.luz = 0;
+  }
+  pongLeds(false);
+}
+
+static void smnEnciende(int p)
+{
+  smnApaga();
+  smn.luz = p + 1;
+  smnPad(p, true);
+  smnLed(p);
+}
+
+static void smnPanel(const char *texto, int y, uint8_t tam, uint16_t color)
+{
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextSize(tam);
+  tft.setTextPadding(SMN_PW);
+  tft.setTextColor(color, TFT_BLACK);
+  tft.drawString(texto, SMN_PX + SMN_PW / 2, y);
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+}
+
+static void smnMarcadores()
+{
+  char b[8];
+  snprintf(b, sizeof(b), "%u", (unsigned)smn.largo);
+  smnPanel(b, 70, 3, TFT_WHITE);
+  snprintf(b, sizeof(b), "%u", (unsigned)smn.record);
+  smnPanel(b, 122, 3, TFT_YELLOW);
+}
+
+static void smnMensaje()
+{
+  char b[16];
+  const char *l1 = "Pulsa", *l2 = "JUGAR";
+  uint16_t color = TFT_CYAN;
+  if (smn.fase == SMN_PAUSA || smn.fase == SMN_MUESTRA)
+  {
+    l1 = "Atento...";
+    l2 = "Mira";
+    color = TFT_YELLOW;
+  }
+  else if (smn.fase == SMN_TURNO)
+  {
+    snprintf(b, sizeof(b), "%u de %u", (unsigned)smn.paso, (unsigned)smn.largo);
+    l1 = "Tu Turno";
+    l2 = b;
+    color = TFT_GREEN;
+  }
+  else if (smn.fase == SMN_BIEN)
+  {
+    l1 = "Muy Bien!";
+    l2 = "";
+    color = TFT_GREEN;
+  }
+  else if (smn.fase == SMN_FIN)
+  {
+    l1 = smn.motivo == 0 ? "Fallaste!" : (smn.motivo == 1 ? "Sin Tiempo!" : "Perfecto!");
+    l2 = "Pulsa JUGAR";
+    color = smn.motivo == 2 ? TFT_GREEN : TFT_RED;
+  }
+  smnPanel(l1, 154, 1, color);
+  smnPanel(l2, 170, 1, color);
+}
+
+static void smnPintaTodo()
+{
+  tft.fillRect(0, 0, 320, 240, TFT_BLACK);
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextPadding(0);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextSize(2);
+  tft.fillRoundRect(2, 1, 44, 18, 4, 0x0416);
+  tft.setTextColor(TFT_WHITE, 0x0416);
+  tft.drawString("<", 24, 10);
+  tft.fillRoundRect(50, 1, 44, 18, 4, 0x0416);
+  tft.drawString(">", 72, 10);
+  tft.fillRoundRect(256, 1, 62, 18, 4, 0x4208);
+  tft.setTextColor(TFT_WHITE, 0x4208);
+  tft.drawString("LUZ", 287, 10);
+
+  for (int p = 0; p < 4; p++)
+    smnPad(p, false);
+  smn.luz = 0;
+
+  smnPanel("SIMON", 32, 2, TFT_MAGENTA);
+  smnPanel("Nivel", 50, 1, TFT_LIGHTGREY);
+  smnPanel("Record", 102, 1, TFT_LIGHTGREY);
+  smnMarcadores();
+  smnMensaje();
+
+  tft.fillRoundRect(SMN_PX, 190, SMN_PW, 46, 8, 0x0416);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextSize(2);
+  tft.setTextColor(TFT_WHITE, 0x0416);
+  tft.drawString("JUGAR", SMN_PX + SMN_PW / 2, 213);
+  tft.setTextDatum(TL_DATUM);
+}
+
+// anade un color a la secuencia y la vuelve a ensenar
+static void smnSiguiente()
+{
+  smn.sec[smn.largo++] = esp_random() & 3;
+  smn.paso = 0;
+  smn.fase = SMN_PAUSA;
+  smnMarcadores();
+  smnMensaje();
+  smn.t = millis();
+}
+
+static void smnNueva()
+{
+  smnApaga();
+  smn.largo = 0;
+  smnSiguiente();
+}
+
+static void smnTermina(uint8_t motivo)
+{
+  smnApaga();
+  smn.fase = SMN_FIN;
+  smn.motivo = motivo;
+  smn.parpadeos = motivo == 2 ? 6 : 0;
+  smnMensaje();
+  if (motivo == 2)
+    ledFlash(false, true, false, 600);
+  else
+    ledFlash(true, false, false, 400);
+  smn.t = millis();
+}
+
+static void smnPulsa(int p)
+{
+  if (smn.fase != SMN_TURNO)
+    return;
+  if (p != smn.sec[smn.paso])
+  {
+    smn.correcto = smn.sec[smn.paso];
+    smnTermina(0);
+    return;
+  }
+  smnEnciende(p);
+  smn.t = millis();
+  smn.paso++;
+  if (smn.paso < smn.largo)
+  {
+    smnMensaje();
+    return;
+  }
+  if (smn.largo > smn.record)
+  {
+    smn.record = smn.largo;
+    smnMarcadores();
+  }
+  if (smn.largo >= SMN_MAX)
+    smnTermina(2);
+  else
+  {
+    smn.fase = SMN_BIEN;
+    smnMensaje();
+  }
+}
+
+// lo que pasa solo con el tiempo
+static void smnAvanza()
+{
+  uint32_t dt = millis() - smn.t;
+  uint32_t on = smn.largo <= 5 ? 420 : (smn.largo <= 12 ? 320 : 230); // cada vez mas rapido
+  uint32_t off = on / 3 + 40;
+
+  switch (smn.fase)
+  {
+  case SMN_PAUSA:
+    if (dt >= 800)
+    {
+      smn.fase = SMN_MUESTRA;
+      smn.paso = 0;
+      smnEnciende(smn.sec[0]);
+      smn.t = millis();
+    }
+    break;
+
+  case SMN_MUESTRA:
+    if (smn.luz && dt >= on)
+    {
+      smnApaga();
+      smn.paso++;
+      smn.t = millis();
+    }
+    else if (!smn.luz && dt >= off)
+    {
+      if (smn.paso < smn.largo)
+        smnEnciende(smn.sec[smn.paso]);
+      else
+      {
+        smn.paso = 0;
+        smn.fase = SMN_TURNO;
+        smnMensaje();
+      }
+      smn.t = millis();
+    }
+    break;
+
+  case SMN_TURNO:
+    if (smn.luz && dt >= 250)
+      smnApaga();
+    if (dt >= SMN_TIEMPO)
+    {
+      smn.correcto = smn.sec[smn.paso];
+      smnTermina(1);
+    }
+    break;
+
+  case SMN_BIEN:
+    if (dt >= 350)
+    {
+      smnApaga();
+      smnSiguiente();
+    }
+    break;
+
+  case SMN_FIN: // parpadea tres veces el color que tocaba
+    if (smn.parpadeos < 6 && dt >= 280)
+    {
+      if (smn.parpadeos & 1)
+        smnApaga();
+      else
+        smnEnciende(smn.correcto);
+      smn.parpadeos++;
+      smn.t = millis();
+    }
+    break;
+  }
+}
+
+void esp32_2432S028R_SimonScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed);
+  Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
+                mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
+
+  ledsLibres(); // suelta el PWM de los LEDs para poder usarlos aqui
+
+  bool redraw = hasChangedScreen;
+  hasChangedScreen = false;
+  if (redraw)
+  {
+    // si volvemos con una partida a medias, se ensena otra vez la secuencia
+    if (smn.fase == SMN_BIEN)
+    {
+      smn.sec[smn.largo++] = esp_random() & 3;
+      smn.fase = SMN_PAUSA;
+    }
+    else if (smn.fase == SMN_MUESTRA || smn.fase == SMN_TURNO)
+      smn.fase = SMN_PAUSA;
+    smn.paso = 0;
+    smn.parpadeos = 6;
+    smnPintaTodo();
+    smn.t = millis();
+  }
+  else if (smn.luz)
+    smnLed(smn.luz - 1);
+
+  char hashStr[16], horaStr[9];
+  snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
+  c4Hora(horaStr);
+  c4Cab(hashStr, horaStr);
+
+  int16_t t_x, t_y;
+  unsigned long start = millis();
+  unsigned long ultimoAbajo = touch.getXY(t_x, t_y) ? start : start - 1000; // si venimos de un toque, no cuenta
+  unsigned long lastTouchChk = 0;
+  unsigned long lastMiningUpdate = start;
+  bool salir = false;
+
+  while (!salir)
+  {
+    unsigned long now = millis();
+
+    // fin de la tanda, pero sin cortar una luz ni mientras estas pulsando seguido
+    bool ocupado = smn.luz || (smn.fase == SMN_TURNO && now - smn.t < 2000);
+    if (now - start >= SMN_SLICE_MS && (!ocupado || now - start >= 4 * SMN_SLICE_MS))
+      break;
+
+    // ---- Tactil: solo cuenta al pulsar ( con antirrebote ) ----
+    if (now - lastTouchChk >= 15)
+    {
+      lastTouchChk = now;
+      if (touch.getXY(t_x, t_y))
+      {
+        bool nuevo = now - ultimoAbajo > 60;
+        ultimoAbajo = now;
+        if (nuevo)
+        {
+          previousTouchMillis = now;
+          autoPantallas = false;
+          bloqueAvisoActivo = false;
+          if (t_y < 21)
+          {
+            if (t_x < 48)
+            {
+              currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->current_cyclic_screen - 1;
+              if (currentDisplayDriver->current_cyclic_screen < 0)
+                currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->num_cyclic_screens - 1;
+              salir = true;
+            }
+            else if (t_x < 96)
+            {
+              currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+              salir = true;
+            }
+            else if (t_x >= 250)
+            {
+              esp32_2432S028R_AlternateScreenState();
+            }
+          }
+          else if (t_x >= SMN_PX - 2)
+          {
+            if (t_y >= 188)
+              smnNueva();
+          }
+          else
+            smnPulsa((t_x >= 114 ? 1 : 0) + (t_y >= 130 ? 2 : 0));
+        }
+      }
+    }
+
+    if (!salir && autoPantallas && millis() - lastAutoChange >= 60000UL)
+    {
+      currentDisplayDriver->current_cyclic_screen =
+          (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+      lastAutoChange = millis();
+      break;
+    }
+
+    if (!salir)
+      smnAvanza();
+
+    // ---- Hora y hashrate, cada segundo ----
+    if (millis() - lastMiningUpdate >= 1000)
+    {
+      lastMiningUpdate = millis();
+      mineria = getMiningData(mElapsed);
+      snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
+      c4Hora(horaStr);
+      c4Cab(hashStr, horaStr);
+      tft.setTextDatum(TL_DATUM);
+    }
+    webAtender();
+    delay(8);
+  }
+
+  pongLeds(false);
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+  previousTouchMillis = millis(); // que DoLedStuff no se coma un toque justo entre tandas
+
+  cuentita++;
+  if (cuentita == 15)
+  {
+    ajustarZonaHoraria();
+    obtenerLocYTemp();
+    obtenerVariacionesBTC(variacion1dia, variacion1semana);
+  }
+}
+
 void analiCadaSegundo(unsigned long frame)
 {
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a una estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (1 a 12)
-  int anio = timeinfo->tm_year + 1900;                 // Año (por defecto es desde 1900)
-  int horita = timeinfo->tm_hour;                      // Hora
-  int minutitos = timeinfo->tm_min;                    // Minutos
-  int segundos = timeinfo->tm_sec;                     // Segundos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a una estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (1 a 12)
+  int anio = timeinfo->tm_year + 1900; // Año (por defecto es desde 1900)
+  int horita = timeinfo->tm_hour;      // Hora
+  int minutitos = timeinfo->tm_min;    // Minutos
+  int segundos = timeinfo->tm_sec;     // Segundos
 
   extern CyclicScreenFunction esp32_2432S028RCyclicScreens[];
   CyclicScreenFunction pantallaActual = esp32_2432S028RCyclicScreens[currentDisplayDriver->current_cyclic_screen];
@@ -23540,7 +24185,7 @@ void analiCadaSegundo(unsigned long frame)
     BOT_TOKEN = Settings.botTelegram;    // Bot De Telegram
     CHAT_ID = Settings.ChanelIDTelegram; // ID Del Canal De Telegram
     zonilla = Settings.Timezone;
-    startTime = (epochTime > 1700000000UL && epochTime < 4102444800UL) ? epochTime : 0; // Guardar el tiempo de inicio cuando el dispositivo arranca
+    startTime = (epochTime > 1700000000UL) ? epochTime : 0; // Guardar el tiempo de inicio cuando el dispositivo arranca
   }
 
   if (startTime > 0 && uncontadormas > 50)
@@ -23584,6 +24229,7 @@ void analiCadaSegundo(unsigned long frame)
     // Verificar si los datos de Telegram están configurados
     static int fallosSeguidos = 0;
     // libera la RAM de la pantalla actual antes de la conexión segura
+
     if (nbd)
     {
       free(nbd);
@@ -23641,6 +24287,7 @@ void analiCadaSegundo(unsigned long frame)
     }
     if (chMem)
       chMemLibera();
+
     bool enviado = recopilaTelegram(); // Monta el mensaje, lo envía a Telegram si hay bot y lo guarda en la SD
     if (enviado)
     {
@@ -23669,6 +24316,13 @@ void analiCadaSegundo(unsigned long frame)
 
 void esp32_2432S028R_AnimateCurrentScreen(unsigned long frame)
 {
+  if (giroPendiente)
+  {
+    giroPendiente = false;
+    tft.setRotation(flipRotation(tft.getRotation()));
+    tft.fillScreen(TFT_BLACK); // fuera los restos de antes
+    hasChangedScreen = true;   // repinta todo
+  }
   webAtender();
   uncontadormas++;
   if (uncontadormas % 5 == 0)
@@ -23745,7 +24399,8 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
   {
     hasChangedScreen = true;
     lastAutoChange = currentMillis;
-    ledsLibres(), ledUltimoManejo = 0;
+    ledsLibres();
+    ledUltimoManejo = 0;
   }
   currentScreen = currentDisplayDriver->current_cyclic_screen;
   bool minando = (mMonitor.NerdStatus == NM_hashing) || (ledUltimoManejo != 0 && ledHashRate > 0);
@@ -23768,7 +24423,7 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
   }
 }
 
-CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_CalcScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4};
+CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4};
 
 DisplayDriver esp32_2432S028RDriver = {
     esp32_2432S028R_Init,

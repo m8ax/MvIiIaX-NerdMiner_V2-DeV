@@ -71,7 +71,7 @@
  *   5 - "Forma De Almacenar Valor Que No Depende De Gobiernos Ni Instituciones." – Barry Silbert, CEO De Digital Currency Group.
  *
  *
- *              ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2385 Líneas De Código En 9h --- ///\\\
+ *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2485 Líneas De Código En 11h --- ///\\\
  *
  *                                                     .M8AX Corp. - ¡A Minar!
  *
@@ -97,7 +97,6 @@
 #include "wManager.h"
 #include "time.h"
 #include <ctime>
-#include "moonPhase.h"
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <HTTPClient.h>
@@ -120,6 +119,76 @@
 
 extern TSettings Settings;
 extern nvMemory nvMem;
+
+struct moonData_t
+{
+  int32_t angle;
+  double percentLit;
+};
+
+static int32_t m8axDiasDesdeCivil(int32_t y, int32_t m, int32_t d)
+{
+  y -= (m <= 2);
+  const int32_t era = (y >= 0 ? y : y - 399) / 400;
+  const uint32_t yoe = (uint32_t)(y - era * 400);
+  const uint32_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const uint32_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + (int32_t)doe - 719468;
+}
+
+static void m8axGmtime(uint32_t t, struct tm *o)
+{
+  const uint32_t dias = t / 86400UL;
+  const uint32_t seg = t % 86400UL;
+  o->tm_hour = seg / 3600;
+  o->tm_min = (seg % 3600) / 60;
+  o->tm_sec = seg % 60;
+  o->tm_wday = (4 + dias) % 7;
+  const int32_t z = (int32_t)dias + 719468;
+  const int32_t era = z / 146097;
+  const uint32_t doe = (uint32_t)(z - era * 146097);
+  const uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  int32_t y = (int32_t)yoe + era * 400;
+  const uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const uint32_t mp = (5 * doy + 2) / 153;
+  const uint32_t d = doy - (153 * mp + 2) / 5 + 1;
+  const uint32_t m = mp < 10 ? mp + 3 : mp - 9;
+  y += (m <= 2);
+  static const uint16_t acum[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+  const bool bisiesto = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
+  o->tm_year = y - 1900;
+  o->tm_mon = m - 1;
+  o->tm_mday = d;
+  o->tm_yday = acum[m - 1] + d - 1 + ((bisiesto && m > 2) ? 1 : 0);
+  o->tm_isdst = 0;
+}
+
+static uint32_t m8axMktime(const struct tm *t)
+{
+  int32_t mon = t->tm_mon, y = t->tm_year + 1900 + mon / 12;
+  mon %= 12;
+  if (mon < 0)
+  {
+    mon += 12;
+    y--;
+  }
+  const int64_t s = (int64_t)m8axDiasDesdeCivil(y, mon + 1, 1) * 86400LL + (int64_t)(t->tm_mday - 1) * 86400LL +
+                    (int64_t)t->tm_hour * 3600LL + (int64_t)t->tm_min * 60LL + t->tm_sec;
+  return s < 0 ? 0 : (s > 0xFFFFFFFFLL ? 0xFFFFFFFFUL : (uint32_t)s);
+}
+
+static uint32_t m8axEpochLocal()
+{
+  uint32_t ep = (uint32_t)timeClient.getEpochTime();
+  if (ep < 1700000000UL)
+    ep = (uint32_t)time(nullptr) + (uint32_t)(3600L * Settings.Timezone);
+  return ep;
+}
+
+static uint32_t m8axEpochUTC()
+{
+  return m8axEpochLocal() - (uint32_t)(3600L * Settings.Timezone);
+}
 
 const char *urlsm8ax[] = {
     "YT - https://youtube.com/m8ax",
@@ -146,8 +215,8 @@ const char *digitosAscii[] = {
     " 222 \n2   2\n  2  \n 2   \n22222", // 2
     " 333 \n3   3\n  33 \n3   3\n 333 ", // 3
     "4   4\n4   4\n 4444\n    4\n    4", // 4
-    "55555\n5    \n5554 \n    5\n5555 ", // 5
-    " 666 \n6    \n6664 \n6   6\n 666 ", // 6
+    "55555\n5    \n5555 \n    5\n5555 ", // 5
+    " 666 \n6    \n6666 \n6   6\n 666 ", // 6
     "77777\n    7\n   7 \n  7  \n 7   ", // 7
     " 888 \n8   8\n 888 \n8   8\n 888 ", // 8
     " 999 \n9   9\n 9999\n    9\n 999 "  // 9
@@ -165,7 +234,6 @@ const unsigned long minStartupTime = interval;
 unsigned long lastTelegramEpochTime = 0, startTime = 0, epochTime, tiempoInicio, tiempoTranscurrido;
 
 mining_data data;
-moonPhase mymoonPhase;
 
 void noDisplay_Init(void)
 {
@@ -324,9 +392,8 @@ void calculateSunTimes(int year, int month, int day, double lat, double lng, dou
 String getSunriseSunset(double latitude, double longitude)
 {
   int year, month, day;
-  time_t epochTime = time(nullptr);
   struct tm timeinfo;
-  localtime_r(&epochTime, &timeinfo);
+  m8axGmtime(m8axEpochLocal(), &timeinfo);
   day = timeinfo.tm_mday;
   month = timeinfo.tm_mon + 1;
   year = timeinfo.tm_year + 1900;
@@ -431,9 +498,8 @@ uint32_t segundosDesdeCompilacion()
   char fechaHoraCompilacion[25];
   snprintf(fechaHoraCompilacion, sizeof(fechaHoraCompilacion), "%s %s", __DATE__, __TIME__);
   strptime(fechaHoraCompilacion, "%b %d %Y %H:%M:%S", &compileTime);
-  time_t compiledEpoch = mktime(&compileTime);
-  time_t now;
-  time(&now);
+  uint32_t compiledEpoch = m8axMktime(&compileTime);
+  uint32_t now = m8axEpochLocal();
   if (now < compiledEpoch)
     return 0;
   return (uint32_t)(now - compiledEpoch);
@@ -512,87 +578,117 @@ String horaEnIngles(int hora, int minutos, int segundos)
   return resultado;
 }
 
-double moonPhase::_fhour(const struct tm &timeinfo)
+struct M8AXTermLR
 {
-  return timeinfo.tm_hour + ((timeinfo.tm_min * 60) + timeinfo.tm_sec) / 3600.0;
-}
+  int8_t d, m, mp, f;
+  int32_t l;
+  int32_t r;
+};
+static const M8AXTermLR M8AX_LR[60] = {
+    {0, 0, 1, 0, 6288774, -20905355}, {2, 0, -1, 0, 1274027, -3699111}, {2, 0, 0, 0, 658314, -2955968}, {0, 0, 2, 0, 213618, -569925}, {0, 1, 0, 0, -185116, 48888}, {0, 0, 0, 2, -114332, -3149}, {2, 0, -2, 0, 58793, 246158}, {2, -1, -1, 0, 57066, -152138}, {2, 0, 1, 0, 53322, -170733}, {2, -1, 0, 0, 45758, -204586}, {0, 1, -1, 0, -40923, -129620}, {1, 0, 0, 0, -34720, 108743}, {0, 1, 1, 0, -30383, 104755}, {2, 0, 0, -2, 15327, 10321}, {0, 0, 1, 2, -12528, 0}, {0, 0, 1, -2, 10980, 79661}, {4, 0, -1, 0, 10675, -34782}, {0, 0, 3, 0, 10034, -23210}, {4, 0, -2, 0, 8548, -21636}, {2, 1, -1, 0, -7888, 24208}, {2, 1, 0, 0, -6766, 30824}, {1, 0, -1, 0, -5163, -8379}, {1, 1, 0, 0, 4987, -16675}, {2, -1, 1, 0, 4036, -12831}, {2, 0, 2, 0, 3994, -10445}, {4, 0, 0, 0, 3861, -11650}, {2, 0, -3, 0, 3665, 14403}, {0, 1, -2, 0, -2689, -7003}, {2, 0, -1, 2, -2602, 0}, {2, -1, -2, 0, 2390, 10056}, {1, 0, 1, 0, -2348, 6322}, {2, -2, 0, 0, 2236, -9884}, {0, 1, 2, 0, -2120, 5751}, {0, 2, 0, 0, -2069, 0}, {2, -2, -1, 0, 2048, -4950}, {2, 0, 1, -2, -1773, 4130}, {2, 0, 0, 2, -1595, 0}, {4, -1, -1, 0, 1215, -3958}, {0, 0, 2, 2, -1110, 0}, {3, 0, -1, 0, -892, 3258}, {2, 1, 1, 0, -810, 2616}, {4, -1, -2, 0, 759, -1897}, {0, 2, -1, 0, -713, -2117}, {2, 2, -1, 0, -700, 2354}, {2, 1, -2, 0, 691, 0}, {2, -1, 0, -2, 596, 0}, {4, 0, 1, 0, 549, -1423}, {0, 0, 4, 0, 537, -1117}, {4, -1, 0, 0, 520, -1571}, {1, 0, -2, 0, -487, -1739}, {2, 1, 0, -2, -399, 0}, {0, 0, 2, -2, -381, -4421}, {1, 1, 1, 0, 351, 0}, {3, 0, -2, 0, -340, 0}, {4, 0, -3, 0, 330, 0}, {2, -1, 2, 0, 327, 0}, {0, 2, 1, 0, -323, 1165}, {1, 1, -1, 0, 299, 0}, {2, 0, 3, 0, 294, 0}, {2, 0, -1, -2, 0, 8752}};
+struct M8AXTermB
+{
+  int8_t d, m, mp, f;
+  int32_t b;
+};
+static const M8AXTermB M8AX_B[60] = {
+    {0, 0, 0, 1, 5128122}, {0, 0, 1, 1, 280602}, {0, 0, 1, -1, 277693}, {2, 0, 0, -1, 173237}, {2, 0, -1, 1, 55413}, {2, 0, -1, -1, 46271}, {2, 0, 0, 1, 32573}, {0, 0, 2, 1, 17198}, {2, 0, 1, -1, 9266}, {0, 0, 2, -1, 8822}, {2, -1, 0, -1, 8216}, {2, 0, -2, -1, 4324}, {2, 0, 1, 1, 4200}, {2, 1, 0, -1, -3359}, {2, -1, -1, 1, 2463}, {2, -1, 0, 1, 2211}, {2, -1, -1, -1, 2065}, {0, 1, -1, -1, -1870}, {4, 0, -1, -1, 1828}, {0, 1, 0, 1, -1794}, {0, 0, 0, 3, -1749}, {0, 1, -1, 1, -1565}, {1, 0, 0, 1, -1491}, {0, 1, 1, 1, -1475}, {0, 1, 1, -1, -1410}, {0, 1, 0, -1, -1344}, {1, 0, 0, -1, -1335}, {0, 0, 3, 1, 1107}, {4, 0, 0, -1, 1021}, {4, 0, -1, 1, 833}, {0, 0, 1, -3, 777}, {4, 0, -2, 1, 671}, {2, 0, 0, -3, 607}, {2, 0, 2, -1, 596}, {2, -1, 1, -1, 491}, {2, 0, -2, 1, -451}, {0, 0, 3, -1, 439}, {2, 0, 2, 1, 422}, {2, 0, -3, -1, 421}, {2, 1, -1, 1, -366}, {2, 1, 0, 1, -351}, {4, 0, 0, 1, 331}, {2, -1, 1, 1, 315}, {2, -2, 0, -1, 302}, {0, 0, 1, 3, -283}, {2, 1, 1, -1, -229}, {1, 1, 0, -1, 223}, {1, 1, 0, 1, 223}, {0, 1, -2, -1, -220}, {2, 1, -1, -1, -220}, {1, 0, 1, 1, -185}, {2, -1, -2, -1, 181}, {0, 1, 2, 1, -177}, {4, 0, -2, -1, 176}, {4, -1, -1, -1, 166}, {1, 0, 1, -1, -164}, {4, 0, 1, -1, 132}, {1, 0, -1, -1, -119}, {4, -1, 0, -1, 115}, {2, -2, 0, 1, 107}};
 
-static double _Julian(int32_t year, int32_t month, const double &day)
+static void m8axLunaPos(double jde, double &lon, double &lat, double &dist)
 {
-  int32_t b, c, e;
-  b = 0;
-  if (month < 3)
+  const double T = (jde - 2451545.0) / 36525.0;
+  const double Lp = 218.3164477 + (481267.88123421 + (-0.0015786 + (1.0 / 538841.0 - T / 65194000.0) * T) * T) * T;
+  const double D = 297.8501921 + (445267.1114034 + (-0.0018819 + (1.0 / 545868.0 - T / 113065000.0) * T) * T) * T;
+  const double M = 357.5291092 + (35999.0502909 + (-0.0001536 + T / 24490000.0) * T) * T;
+  const double Mp = 134.9633964 + (477198.8675055 + (0.0087414 + (1.0 / 69699.9 + T / 14712000.0) * T) * T) * T;
+  const double F = 93.2720950 + (483202.0175233 + (-0.0036539 + (-1.0 / 3526000.0 + T / 863310000.0) * T) * T) * T;
+  const double A1 = fmod(119.75 + 131.849 * T, 360.0) * DEG_TO_RAD;
+  const double A2 = fmod(53.09 + 479264.290 * T, 360.0) * DEG_TO_RAD;
+  const double A3 = fmod(313.45 + 481266.484 * T, 360.0) * DEG_TO_RAD;
+  const double E = 1.0 + (-0.002516 - 0.0000074 * T) * T;
+  const double E2 = E * E;
+  const double Lr = fmod(Lp, 360.0) * DEG_TO_RAD;
+  const double Dr = fmod(D, 360.0) * DEG_TO_RAD;
+  const double Mr = fmod(M, 360.0) * DEG_TO_RAD;
+  const double Mpr = fmod(Mp, 360.0) * DEG_TO_RAD;
+  const double Fr = fmod(F, 360.0) * DEG_TO_RAD;
+  double sl = 0.0, sr = 0.0, sb = 0.0;
+  for (int i = 0; i < 60; i++)
   {
-    year--;
-    month += 12;
+    const M8AXTermLR &t = M8AX_LR[i];
+    const double arg = t.d * Dr + t.m * Mr + t.mp * Mpr + t.f * Fr;
+    const double fe = (t.m == 0) ? 1.0 : ((t.m == 1 || t.m == -1) ? E : E2);
+    sl += t.l * fe * sin(arg);
+    sr += t.r * fe * cos(arg);
   }
-  if (year > 1582 || (year == 1582 && month > 10) || (year == 1582 && month == 10 && day > 15))
+  for (int i = 0; i < 60; i++)
   {
-    int32_t a;
-    a = year / 100;
-    b = 2 - a + a / 4;
+    const M8AXTermB &t = M8AX_B[i];
+    const double arg = t.d * Dr + t.m * Mr + t.mp * Mpr + t.f * Fr;
+    const double fe = (t.m == 0) ? 1.0 : ((t.m == 1 || t.m == -1) ? E : E2);
+    sb += t.b * fe * sin(arg);
   }
-  c = 365.25 * year;
-  e = 30.6001 * (month + 1);
-  return b + c + e + day + 1720994.5;
+  sl += 3958.0 * sin(A1) + 1962.0 * sin(Lr - Fr) + 318.0 * sin(A2);
+  sb += -2235.0 * sin(Lr) + 382.0 * sin(A3) + 175.0 * sin(A1 - Fr) + 175.0 * sin(A1 + Fr) + 127.0 * sin(Lr - Mpr) - 115.0 * sin(Lr + Mpr);
+  lon = fmod(Lp + sl / 1000000.0, 360.0);
+  if (lon < 0)
+    lon += 360.0;
+  lat = sb / 1000000.0;
+  dist = 385000.56 + sr / 1000.0;
 }
 
-static double _sun_position(const double &j)
+static void m8axSolPos(double jde, double &lon, double &distUA)
 {
-  double n, x, e, l, dl, v;
-  int32_t i;
-  n = 360 / 365.2422 * j;
-  i = n / 360;
-  n = n - i * 360.0;
-  x = n - 3.762863;
-  x += (x < 0) ? 360 : 0;
-  x *= DEG_TO_RAD;
-  e = x;
-  do
+  const double T = (jde - 2451545.0) / 36525.0;
+  const double L0 = fmod(280.46646 + T * (36000.76983 + T * 0.0003032), 360.0);
+  const double M = 357.52911 + T * (35999.05029 - 0.0001537 * T);
+  const double e = 0.016708634 - T * (0.000042037 + 0.0000001267 * T);
+  const double Mr = fmod(M, 360.0) * DEG_TO_RAD;
+  const double C = (1.914602 - T * (0.004817 + 0.000014 * T)) * sin(Mr) + (0.019993 - 0.000101 * T) * sin(2.0 * Mr) + 0.000289 * sin(3.0 * Mr);
+  lon = fmod(L0 + C, 360.0);
+  if (lon < 0)
+    lon += 360.0;
+  distUA = 1.000001018 * (1.0 - e * e) / (1.0 + e * cos(Mr + C * DEG_TO_RAD));
+}
+
+static moonData_t m8axFaseLunaJDE(double jde)
+{
+  double lm, bm, dm, ls, R;
+  m8axLunaPos(jde, lm, bm, dm);
+  m8axSolPos(jde, ls, R);
+  ls -= 0.0056916 / R;
+  double dl = fmod(lm - ls, 360.0);
+  if (dl < 0)
+    dl += 360.0;
+  double cpsi = cos(bm * DEG_TO_RAD) * cos(dl * DEG_TO_RAD);
+  if (cpsi > 1.0)
+    cpsi = 1.0;
+  if (cpsi < -1.0)
+    cpsi = -1.0;
+  const double psi = acos(cpsi);
+  const double Rkm = 149597870.7 * R;
+  const double i = atan2(Rkm * sin(psi), dm - Rkm * cpsi);
+  const moonData_t r{(int32_t)dl, (1.0 + cos(i)) / 2.0};
+  return r;
+}
+
+static moonData_t m8axFaseLuna(uint32_t ep)
+{
+  const double utc = (double)ep;
+  const double jd = utc / 86400.0 + 2440587.5;
+  const double y = 2000.0 + (jd - 2451545.0) / 365.2425;
+  double dT;
+  if (y < 2050.0)
   {
-    dl = e - .016718 * sin(e) - x;
-    e = e - dl / (1 - .016718 * cos(e));
-  } while (fabs(dl) >= 1e-12);
-  v = 360 / PI * atan(1.01686011182 * tan(e / 2));
-  l = v + 282.596403;
-  i = l / 360;
-  l = l - i * 360.0;
-  return l;
-}
-
-static double _moon_position(const double &j, const double &ls)
-{
-  double ms, l, mm, ev, sms, ae, ec;
-  int32_t i;
-  ms = 0.985647332099 * j - 3.762863;
-  ms += (ms < 0) ? 360.0 : 0;
-  l = 13.176396 * j + 64.975464;
-  i = l / 360;
-  l = l - i * 360.0;
-  l += (l < 0) ? 360 : 0;
-  mm = l - 0.1114041 * j - 349.383063;
-  i = mm / 360;
-  mm -= i * 360.0;
-  ev = 1.2739 * sin((2 * (l - ls) - mm) * DEG_TO_RAD);
-  sms = sin(ms * DEG_TO_RAD);
-  ae = 0.1858 * sms, mm += ev - ae - 0.37 * sms;
-  ec = 6.2886 * sin(mm * DEG_TO_RAD);
-  l += ev + ec - ae + 0.214 * sin(2 * mm * DEG_TO_RAD);
-  l = 0.6583 * sin(2 * (l - ls) * DEG_TO_RAD) + l;
-  return l;
-}
-
-moonData_t moonPhase::_getPhase(const int32_t year, const int32_t month, const int32_t day, const double &hour)
-{
-  const double j{_Julian(year, month, (double)day + hour / 24.0) - 2444238.5};
-  const double ls{_sun_position(j)};
-  const double lm{_moon_position(j, ls)};
-  double angle = lm - ls;
-  angle += (angle < 0) ? 360 : 0;
-  const moonData_t returnValue{
-      (int32_t)angle,
-      (1.0 - cos((lm - ls) * DEG_TO_RAD)) / 2};
-  return returnValue;
+    const double t = y - 2000.0;
+    dT = 62.92 + 0.32217 * t + 0.005589 * t * t;
+  }
+  else
+  {
+    const double u = (y - 1820.0) / 100.0;
+    dT = -20.0 + 32.0 * u * u - (y < 2150.0 ? 0.5628 * (2150.0 - y) : 0.0);
+  }
+  return m8axFaseLunaJDE(jd + dT / 86400.0);
 }
 
 const char *interpretarRangoTemperatura(float tempRang)
@@ -788,13 +884,22 @@ String generarBarraHash(float hashrate)
   return bar;
 }
 
-int numSemana(time_t t)
+int numSemana(uint32_t epochLocal)
 {
-  struct tm timeinfo;
-  localtime_r(&t, &timeinfo);
-  char buf[4];
-  strftime(buf, sizeof(buf), "%V", &timeinfo);
-  return atoi(buf);
+  struct tm t;
+  m8axGmtime(epochLocal, &t);
+  const int anio = t.tm_year + 1900;
+  const int wd = (t.tm_wday + 6) % 7;
+  auto p = [](int a) -> int
+  { return (a + a / 4 - a / 100 + a / 400) % 7; };
+  auto semanasDelAnio = [&](int y) -> int
+  { return (p(y) == 4 || p(y - 1) == 3) ? 53 : 52; };
+  int sem = (t.tm_yday - wd + 10) / 7;
+  if (sem < 1)
+    return semanasDelAnio(anio - 1);
+  if (sem > semanasDelAnio(anio))
+    return 1;
+  return sem;
 }
 
 void fiestaLED()
@@ -1044,16 +1149,18 @@ String generarCalendario(int annio, int mes)
   calendario += "\nM8AX - Calendario -> " + String(meses[mes - 1]) + " / " + String(annio) + "\n\n";
   for (int i = 0; i < 7; i++)
   {
-    calendario += String(diasSemana[i]) + "\t";
+    calendario += String(diasSemana[i]) + "     ";
   }
   calendario += "\n";
   for (int i = 0; i < diaInicio; i++)
   {
-    calendario += "\t";
+    calendario += "        ";
   }
   for (int dia = 1; dia <= diasEnMes; dia++)
   {
-    calendario += String(dia) + "\t";
+    char celda[9];
+    snprintf(celda, sizeof(celda), "%-8d", dia);
+    calendario += celda;
     diaInicio++;
     if (diaInicio == 7)
     {
@@ -1322,14 +1429,11 @@ std::string obtenerDiaSemana(const std::string &fecha)
   int dia = 1, mes = 1, anio = 1970;
   if (sscanf(fecha.c_str(), "%d/%d/%d", &dia, &mes, &anio) != 3)
     return "???";
-  std::tm t = {};
-  t.tm_mday = dia;
-  t.tm_mon = mes - 1;
-  t.tm_year = anio - 1900;
-  std::mktime(&t);
-  if (t.tm_wday < 0 || t.tm_wday > 6)
-    return "???";
-  return diasem[t.tm_wday];
+  const int32_t dd = m8axDiasDesdeCivil(anio, mes, dia);
+  int wd = (4 + dd) % 7;
+  if (wd < 0)
+    wd += 7;
+  return diasem[wd];
 }
 
 void sincronizarTiempo()
@@ -1349,9 +1453,8 @@ void sincronizarTiempo()
   timeClient.setTimeOffset(3600 * Settings.Timezone);
   configTime(offset, 0, "pool.ntp.org", "time.nist.gov");
   Serial.println("M8AX - Esperando Sincronización Con NTP...");
-  time_t now;
   unsigned long inicioEspera = millis();
-  while ((now = time(nullptr)) < 100000)
+  while ((uint32_t)time(nullptr) < 100000UL && (uint32_t)timeClient.getEpochTime() < 1700000000UL)
   {
     if (millis() - inicioEspera > 30000)
     {
@@ -1585,10 +1688,9 @@ bool recopilaTelegram()
 {
   int horas, minutos, segundos, dia, mes, anio;
   int indice = esp_random() % 6;
-  time_t now;
+  const uint32_t epochLoc = m8axEpochLocal();
   struct tm timeinfo;
-  time(&now);
-  localtime_r(&now, &timeinfo);
+  m8axGmtime(epochLoc, &timeinfo);
   horas = timeinfo.tm_hour;
   minutos = timeinfo.tm_min;
   segundos = timeinfo.tm_sec;
@@ -1614,7 +1716,7 @@ bool recopilaTelegram()
   cadenaEnvio += F("--------------------------------------------------------------------------------------------------\n");
   quediase.clear();
   quediase.shrink_to_fit();
-  String numdesemana = convertirARomanos(numSemana(now));
+  String numdesemana = convertirARomanos(numSemana(epochLoc));
   if (sumatele <= 3999)
   {
     cadenaEnvio += "Mensaje Número - " + convertirARomanos(sumatele) + " | Semana Del Año Número - " + numdesemana + "\n";
@@ -1796,14 +1898,11 @@ void noDisplay_NoScreen(unsigned long mElapsed)
   int ganador = data.valids.toInt();
   float hhashrate = data.currentHashRate.toFloat();
   moonData_t moon;
-  epochTime = time(nullptr);
-  time_t now;
+  const uint32_t epochLoc = m8axEpochLocal();
+  epochTime = epochLoc - (uint32_t)(3600L * Settings.Timezone);
   struct tm timeinfo;
-  time(&now);
-  localtime_r(&now, &timeinfo);
-  timeinfo.tm_isdst = -1;
-  time_t cadenaDeTiempo = mktime(&timeinfo);
-  moon = mymoonPhase.getPhase(cadenaDeTiempo);
+  m8axGmtime(epochLoc, &timeinfo);
+  moon = m8axFaseLuna(epochTime);
   double porcentajeIluminado = moon.percentLit * 100;
   snprintf(porcentajeTexto, sizeof(porcentajeTexto), "%07.3f%%", porcentajeIluminado);
   horas = timeinfo.tm_hour;
@@ -1814,13 +1913,13 @@ void noDisplay_NoScreen(unsigned long mElapsed)
   mes = timeinfo.tm_mon + 1;
   anio = timeinfo.tm_year + 1900;
   cuenta++;
-  if (cuenta == 5 && startTime == 0)
+  if (cuenta == 5)
   {
     ipPublica = getPublicIP();
     vTaskDelay(pdMS_TO_TICKS(250));
     sincronizarTiempo();
     vTaskDelay(pdMS_TO_TICKS(250));
-    epochTime = time(nullptr);
+    epochTime = m8axEpochUTC();
     startTime = epochTime;
     precioDeBTC = getPrecioBTC();
     vTaskDelay(pdMS_TO_TICKS(250));
@@ -1964,8 +2063,8 @@ void noDisplay_NoScreen(unsigned long mElapsed)
   if (cuenta == 15)
   {
     sincronizarTiempo();
-    if (startTime < 100000 && time(nullptr) > 100000)
-      startTime = time(nullptr);
+    if (startTime < 100000UL && m8axEpochUTC() > 100000UL)
+      startTime = m8axEpochUTC();
   }
   if (cuenta % 30 == 0)
   {
@@ -1981,7 +2080,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     eficiencia = data.currentHashRate.toFloat() / consumo;
     costo_mensual = consumo * (24 * 30 / 1000.0f) * 0.15;
     float eficiencia_redondeada = round(eficiencia * 1000) / 1000;
-    String numdesemana = convertirARomanos(numSemana(now));
+    String numdesemana = convertirARomanos(numSemana(epochLoc));
     tiempoTranscurrido = millis() - tiempoInicio;
     if (cuenta % 1800 == 0)
     {
@@ -2058,7 +2157,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     Serial.printf(">>> M8AX - Min HashRate - %s KH/s\n", String(minkh).c_str());
     if (hhashrate > 0)
     {
-      Serial.println(">>> M8AX - Si Cada Hash (64 Caracteres), Se Escribiera En Línea Recta Con");
+      Serial.printf(">>> M8AX - Si Cada Hash (64 Caracteres), Se Escribiera En Línea Recta Con\n");
       Serial.printf(">>> M8AX - Tamaño De Letra De Libro, Tu Minero Generaría Texto A - %s Km/s\n", String(calcularKilometrosPorSegundo(valor.toFloat())).c_str());
       float tiempoLunaSegundos = distanciaLuna / calcularKilometrosPorSegundo(hhashrate);
       float tiempoSolSegundos = distanciaSol / calcularKilometrosPorSegundo(hhashrate);
@@ -2218,7 +2317,9 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     if (precioDeBTC > 0)
       anterBTC2 = precioDeBTC;
   }
-  if (epochTime - startTime >= minStartupTime && epochTime - lastTelegramEpochTime >= interval)
+  if (startTime < 1700000000UL && epochTime > 1700000000UL)
+    startTime = epochTime;
+  if (startTime > 1700000000UL && epochTime - startTime >= minStartupTime && epochTime - lastTelegramEpochTime >= interval)
   {
     ipPublica = getPublicIP();
     vTaskDelay(pdMS_TO_TICKS(250));
@@ -2257,8 +2358,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     }
     else
     {
-      fallosSeguidos = 0;
-      lastTelegramEpochTime = epochTime;
+      fallosSeguidos = 0, lastTelegramEpochTime = epochTime;
     }
   }
 }

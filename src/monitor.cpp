@@ -17,8 +17,8 @@ extern uint32_t Mhashes;
 extern uint32_t totalKHashes;
 extern uint32_t elapsedKHs;
 extern uint64_t upTime;
-extern uint32_t shares; // increase if blockhash has 32 bits of zeroes
-extern uint32_t valids; // increased if blockhash <= targethalfshares
+extern uint32_t shares;  // increase if blockhash has 32 bits of zeroes
+extern uint32_t valids;  // increased if blockhash <= targethalfshares
 extern double best_diff; // track best diff
 extern monitor_data mMonitor;
 // from saved config
@@ -227,10 +227,8 @@ void getTime(unsigned long *currentHours, unsigned long *currentMinutes, unsigne
       Serial.print("M8AX - TimeClient Actualización De Tiempo NTP\n");
     }
   }
-
   unsigned long elapsedTime = (millis() - mTriggerUpdate) / 1000; // Tiempo transcurrido en segundos
   unsigned long currentTime = initialTime + elapsedTime;          // La hora actual
-
   // convierte la hora actual en horas, minutos y segundos
   *currentHours = currentTime % 86400 / 3600;
   *currentMinutes = currentTime % 3600 / 60;
@@ -239,20 +237,21 @@ void getTime(unsigned long *currentHours, unsigned long *currentMinutes, unsigne
 
 String getDate()
 {
-
   unsigned long elapsedTime = (millis() - mTriggerUpdate) / 1000; // Tiempo transcurrido en segundos
   unsigned long currentTime = initialTime + elapsedTime;          // La hora actual
-
-  // Convierte la hora actual (epoch time) en una estructura tm
-  struct tm *tm = localtime((time_t *)&currentTime);
-
-  int year = tm->tm_year + 1900; // tm_year es el número de años desde 1900
-  int month = tm->tm_mon + 1;    // tm_mon es el mes del año desde 0 (enero) hasta 11 (diciembre)
-  int day = tm->tm_mday;         // tm_mday es el día del mes
-
+  // Fecha a partir de los segundos desde 1970 SIN signo ( vale despues de 2038; localtime con time_t de 32 bits no )
+  int64_t z = (int64_t)(currentTime / 86400UL) + 719468;
+  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+  const uint32_t doe = (uint32_t)(z - era * 146097);
+  const uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const int64_t y = (int64_t)yoe + era * 400;
+  const uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const uint32_t mp = (5 * doy + 2) / 153;
+  const int day = (int)(doy - (153 * mp + 2) / 5 + 1);
+  const int month = (int)(mp < 10 ? mp + 3 : mp - 9);
+  const int year = (int)(y + (month <= 2));
   char currentDate[20];
-  sprintf(currentDate, "%02d/%02d/%04d", tm->tm_mday, tm->tm_mon + 1, tm->tm_year + 1900);
-
+  sprintf(currentDate, "%02d/%02d/%04d", day, month, year);
   return String(currentDate);
 }
 
@@ -472,12 +471,12 @@ pool_data getPoolData(void)
   //     // Serial.println(btcWallet);
   //     if (btcWallet.indexOf(".") > 0)
   //       btcWallet = btcWallet.substring(0, btcWallet.indexOf("."));
-// #ifdef SCREEN_WORKERS_ENABLE
+  // #ifdef SCREEN_WORKERS_ENABLE
   //     Serial.println("Pool API : " + poolAPIUrl + btcWallet);
   //     http.begin(poolAPIUrl + btcWallet);
-// #else
+  // #else
   //     http.begin(String(getPublicPool) + btcWallet);
-// #endif
+  // #endif
   //     int httpCode = http.GET();
   //     if (httpCode == HTTP_CODE_OK)
   //     {
@@ -505,7 +504,6 @@ pool_data getPoolData(void)
   //       char totalhashs_s[16] = {0};
   //       suffix_string(totalhashs, totalhashs_s, 16, 0);
   //       pData.workersHash = String(totalhashs_s);
-
   //       double temp;
   //       if (doc.containsKey("bestDifficulty"))
   //       {

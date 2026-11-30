@@ -47,7 +47,7 @@
  *
  *                              PARA MÁS INFORMACIÓN LEER PDF
  *
- *                     Tmp. De Programación 26H - 13005 Líneas De Código
+ *                     Tmp. De Programación 30H - 13085 Líneas De Código
  *                     -------------------------------------------------
  *
  ********************************************************************************************/
@@ -62,7 +62,6 @@
 #include "media/Free_Fonts.h"
 #include "version.h"
 #include <inttypes.h>
-#include "moonPhase.h"
 #include <FS.h>
 #include <WiFi.h>
 #include <NTPClient.h>
@@ -91,10 +90,90 @@
 #include "drivers/devices/device.h"
 #include "drivers/storage/nvMemory.h"
 
+// Para La Luna
+
+struct moonData_t
+{
+  int32_t angle;
+  double percentLit;
+};
+
 // Variables externas que cruzan fronteras en el código para hacer magia
 
 extern TSettings Settings;
 extern nvMemory nvMem;
+
+// ===================================================================================================
+//  M8AX - FIX AÑO 2038
+//  En el core 2 time_t es un entero de 32 bits CON signo: en 2038 da la vuelta y localtime()/mktime()
+//  devuelven 1901. NTPClient da la hora en unsigned long (32 bits SIN signo, aguanta hasta 2106), asi
+//  que estas funciones convierten ese epoch a fecha sin pasar por time_t. La hora ya llega con el
+//  offset de zona aplicado (timeClient.setTimeOffset), por eso se trata como gmtime.
+// ===================================================================================================
+
+static int32_t m8axDiasDesdeCivil(int32_t y, int32_t m, int32_t d) // dias desde 01/01/1970 (puede ser negativo)
+{
+  y -= (m <= 2);
+  const int32_t era = (y >= 0 ? y : y - 399) / 400;
+  const uint32_t yoe = (uint32_t)(y - era * 400);
+  const uint32_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const uint32_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + (int32_t)doe - 719468;
+}
+
+static void m8axGmtime(uint32_t t, struct tm *o)
+{
+  const uint32_t dias = t / 86400UL;
+  const uint32_t seg = t % 86400UL;
+  o->tm_hour = seg / 3600;
+  o->tm_min = (seg % 3600) / 60;
+  o->tm_sec = seg % 60;
+  o->tm_wday = (4 + dias) % 7; // el 01/01/1970 fue jueves
+  const int32_t z = (int32_t)dias + 719468;
+  const int32_t era = z / 146097;
+  const uint32_t doe = (uint32_t)(z - era * 146097);
+  const uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  int32_t y = (int32_t)yoe + era * 400;
+  const uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const uint32_t mp = (5 * doy + 2) / 153;
+  const uint32_t d = doy - (153 * mp + 2) / 5 + 1;
+  const uint32_t m = mp < 10 ? mp + 3 : mp - 9;
+  y += (m <= 2);
+  static const uint16_t acum[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+  const bool bisiesto = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
+  o->tm_year = y - 1900;
+  o->tm_mon = m - 1;
+  o->tm_mday = d;
+  o->tm_yday = acum[m - 1] + d - 1 + ((bisiesto && m > 2) ? 1 : 0);
+  o->tm_isdst = 0;
+}
+
+static uint32_t m8axMktime(const struct tm *t) // sustituye a mktime(); acepta campos fuera de rango como mktime
+{
+  int32_t mon = t->tm_mon, y = t->tm_year + 1900 + mon / 12;
+  mon %= 12;
+  if (mon < 0)
+  {
+    mon += 12;
+    y--;
+  }
+  const int64_t s = (int64_t)m8axDiasDesdeCivil(y, mon + 1, 1) * 86400LL + (int64_t)(t->tm_mday - 1) * 86400LL +
+                    (int64_t)t->tm_hour * 3600LL + (int64_t)t->tm_min * 60LL + t->tm_sec;
+  return s < 0 ? 0 : (s > 0xFFFFFFFFLL ? 0xFFFFFFFFUL : (uint32_t)s);
+}
+
+// M8AX - Comprueba si ya paso una fecha limite de millis() ( "now >= limite" ) sin los fallos de la comparacion normal:
+//  - millis() da la vuelta cada 49,7 dias: con la comparacion normal un juego podia quedarse parado hasta otros 49 dias.
+//  - Una fecha limite vieja ( pantalla sin abrir muchos dias ) no puede ser real: ningun plazo pasa de unos segundos, asi que
+//    si esta a mas de 10 minutos en el futuro se da por vencida ( evita que un juego se quede esperando semanas ).
+
+static inline bool m8axPlazoVencido(uint32_t ahoraMs, uint32_t limiteMs)
+{
+  const uint32_t d = ahoraMs - limiteMs;
+  return d < 0x80000000UL || (uint32_t)(limiteMs - ahoraMs) > 600000UL;
+}
+
+static moonData_t m8axFaseLuna(uint32_t ep); // se define mas abajo, junto a moonPhase
 
 // Definiciones que configuran el cerebro del sistema
 
@@ -178,7 +257,6 @@ uint32_t rndnumero = 0, rndnumero2 = 0, actualizarcalen = 0, actuanot = 0, actua
 mining_data mineria;
 clock_data relojete;
 coin_data monedilla;
-moonPhase mymoonPhase;
 
 unsigned long lastTelegramEpochTime = 0;       // Guarda el tiempo de la última ejecución (en segundos desde Epoch)
 unsigned long startTime = 0;                   // Para guardar Epoch de inicio
@@ -228,9 +306,11 @@ void tDisplay_AlternateScreenState(void)
 
 // Rotamos la pantalla
 
+static volatile bool giroPendiente = false;
+
 void tDisplay_AlternateRotation(void)
 {
-  tft.setRotation(flipRotation(tft.getRotation()));
+  giroPendiente = true; // el giro lo hace la tarea que dibuja la pantalla
 }
 
 // Funcion para obtener nuestra ip pública
@@ -352,11 +432,8 @@ uint32_t segundosDesdeCompilacion()
   char fechaHoraCompilacion[25];
   snprintf(fechaHoraCompilacion, sizeof(fechaHoraCompilacion), "%s %s", __DATE__, __TIME__);
   strptime(fechaHoraCompilacion, "%b %d %Y %H:%M:%S", &compileTime);
-  time_t compiledEpoch = mktime(&compileTime);
-  unsigned long epochTime = timeClient.getEpochTime();
-  time_t epoch = (time_t)epochTime;
-  struct tm *timeinfo = localtime(&epoch);
-  time_t currentEpoch = mktime(timeinfo);
+  uint32_t compiledEpoch = m8axMktime(&compileTime);
+  uint32_t currentEpoch = (uint32_t)timeClient.getEpochTime();
   if (currentEpoch < compiledEpoch)
     return 0;
   return (uint32_t)(currentEpoch - compiledEpoch);
@@ -587,14 +664,11 @@ std::string obtenerDiaSemana(const std::string &fecha)
   int dia = 1, mes = 1, anio = 1970;
   if (sscanf(fecha.c_str(), "%d/%d/%d", &dia, &mes, &anio) != 3)
     return "???";
-  std::tm t = {};
-  t.tm_mday = dia;
-  t.tm_mon = mes - 1;
-  t.tm_year = anio - 1900;
-  std::mktime(&t);
-  if (t.tm_wday < 0 || t.tm_wday > 6)
-    return "???";
-  return diasem[t.tm_wday];
+  const int32_t dd = m8axDiasDesdeCivil(anio, mes, dia); // sin time_t: vale tambien despues de 2038
+  int wd = (4 + dd) % 7;
+  if (wd < 0)
+    wd += 7;
+  return diasem[wd];
 }
 
 // Función para quitar acentos de una cadena de texto
@@ -1173,14 +1247,16 @@ bool enviarMensajeATelegram(String &mensaje)
 bool recopilaTelegram()
 {
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  time_t epoch = (time_t)epochTime;                    // Convertir a time_t
-  struct tm *timeinfo = localtime(&epoch);             // Convertir a una estructura de tiempo local
-  int dia = timeinfo->tm_mday;                         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;                      // Mes (1 a 12)
-  int anio = timeinfo->tm_year + 1900;                 // Año (por defecto es desde 1900)
-  int horita = timeinfo->tm_hour;                      // Hora
-  int minutitos = timeinfo->tm_min;                    // Minutos
-  int segundos = timeinfo->tm_sec;                     // Segundos
+  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+  struct tm timeinfo_buf;
+  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf; // Convertir a una estructura de fecha y hora
+  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
+  int mes = timeinfo->tm_mon + 1;      // Mes (1 a 12)
+  int anio = timeinfo->tm_year + 1900; // Año (por defecto es desde 1900)
+  int horita = timeinfo->tm_hour;      // Hora
+  int minutitos = timeinfo->tm_min;    // Minutos
+  int segundos = timeinfo->tm_sec;     // Segundos
   int indice = esp_random() % 6;
 
   // Formatear la hora en "00:00:00 - UTC+/-X"
@@ -1325,6 +1401,7 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
   String longitud = "";
 
   // Obtener la ciudad, latitud y longitud usando la API de geolocalización
+
   HTTPClient http;
   String urlGeo = "http://ip-api.com/json/" + ip + "?fields=city,lat,lon"; // Obtener ciudad, latitud y longitud
   http.begin(urlGeo);
@@ -2613,12 +2690,12 @@ void dibujarReloj(int horas, int minutos, int segundos, String dia, String mes, 
   timeinfo.tm_min = minutoo;       // Minutos
   timeinfo.tm_sec = segundo;       // Segundos
   timeinfo.tm_isdst = -1;          // Determina si es horario de verano (automático)
-  // Convertir a time_t
-  time_t cadenaDeTiempo = mktime(&timeinfo);
-  moon = mymoonPhase.getPhase(cadenaDeTiempo);
+  // Convertir a epoch sin signo (sin time_t, vale despues de 2038)
+  uint32_t cadenaDeTiempo = m8axMktime(&timeinfo);
+  moon = m8axFaseLuna(cadenaDeTiempo - (uint32_t)(3600L * Settings.Timezone));
   double porcentajeIluminado = moon.percentLit * 100;
   char porcentajeTexto[10];
-  snprintf(porcentajeTexto, sizeof(porcentajeTexto), "%.2f%%", porcentajeIluminado);
+  snprintf(porcentajeTexto, sizeof(porcentajeTexto), porcentajeIluminado >= 99.9995 ? "%.0f%%" : "%.3f%%", porcentajeIluminado);
   String datoslunarelogrande = String(porcentajeTexto);
   // Limpia la pantalla para redibujar
   background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
@@ -2950,255 +3027,204 @@ bool esPrimo(uint32_t n)
 }
 
 /*
-  Función: _fhour
-  Propósito: Calcula la hora en formato decimal, donde la parte entera representa las horas completas y la parte decimal
-  representa la fracción del minuto y el segundo transcurridos.
+  Función: M8AX - FASE LUNAR EXACTA
 
-  Parámetros:
-    - timeinfo: Una referencia constante a una estructura `tm` que contiene la información de tiempo (hora, minuto, segundo).
-      - timeinfo.tm_hour: Hora (entero de 0 a 23).
-      - timeinfo.tm_min: Minuto (entero de 0 a 59).
-      - timeinfo.tm_sec: Segundo (entero de 0 a 59).
-
-  Retorno:
-    - Devuelve un valor de tipo `double` que representa la hora como un número decimal.
-      - La parte entera de este valor corresponde a las horas (`timeinfo.tm_hour`).
-      - La parte decimal se calcula a partir de los minutos y segundos, mapeándolos a un rango de [0.0, 1.0].
+  Propósito:
+    Calcular la fase lunar, la elongación entre la Luna y el Sol y la fracción iluminada del disco lunar, utilizando la teoría lunar de Meeus, el modelo solar del capítulo 25 y el cálculo de iluminación del capítulo 48 de Astronomical Algorithms.
 
   Descripción:
-    Esta función toma la hora, los minutos y los segundos de la estructura `tm` y los convierte en un valor decimal representando
-    las horas transcurridas en el día. La función utiliza la función `map` para transformar los segundos del minuto (`timeinfo.tm_min * 60 + timeinfo.tm_sec`)
-    en una fracción entre 0 y 1, que se suma a las horas.
-    El valor retornado es una representación continua del tiempo, donde la parte entera son las horas y la parte decimal
-    refleja el tiempo adicional transcurrido en fracciones de hora.
-*/
+    Este sistema implementa un modelo astronómico para calcular la posición de la Luna y del Sol, utilizando las tablas de términos periódicos de Meeus y las correcciones necesarias para obtener la posición lunar, la distancia a la Tierra y el porcentaje de iluminación.
 
-double moonPhase::_fhour(const struct tm &timeinfo)
-{
-  return timeinfo.tm_hour + ((timeinfo.tm_min * 60) + timeinfo.tm_sec) / 3600.0;
-}
+    El cálculo lunar utiliza 60 términos periódicos para longitud y distancia y otros 60 términos para latitud. El cálculo solar determina la longitud verdadera del Sol y su distancia a la Tierra en unidades astronómicas.
 
-/*
-  Función: _Julian
-  Propósito: Calcula la fecha juliana a partir de una fecha gregoriana especificada por el año, mes y día.
+    La fase y la iluminación se calculan utilizando la elongación Luna-Sol, la latitud lunar, las distancias reales de ambos cuerpos y el ángulo de fase resultante.
 
-  Parámetros:
-    - year: El año de la fecha en formato de 4 dígitos (ejemplo: 2025).
-    - month: El mes de la fecha (1 = enero, 12 = diciembre).
-    - day: El día del mes (valor decimal, por ejemplo, 15.5 representaría el 15 de un mes a la mitad del día).
+  Proceso:
+    1. **Definición de las tablas astronómicas**:
+       - Se define la estructura M8AXTermLR para almacenar los coeficientes periódicos de longitud y distancia lunar.
+       - Se define la estructura M8AXTermB para almacenar los coeficientes periódicos de latitud lunar.
+       - Se utilizan las tablas M8AX_LR y M8AX_B, ambas con 60 términos periódicos.
 
-  Retorno:
-    - Devuelve un valor de tipo `double` que representa la fecha juliana correspondiente a la fecha proporcionada.
-      La fecha juliana es el número de días (y fracción de días) desde el mediodía del 1 de enero de 4713 a.C.
+    2. **Cálculo de la posición lunar (m8axLunaPos)**:
+       - Se recibe el día juliano en tiempo dinámico (JDE).
+       - Se calculan las variables fundamentales T, Lp, D, M, Mp y F.
+       - Se calculan los argumentos adicionales A1, A2 y A3.
+       - Se aplica la corrección E y E² a los términos que dependen de la anomalía media del Sol.
+       - Se recorren los 60 términos de longitud y distancia para obtener las sumas periódicas sl y sr.
+       - Se recorren los 60 términos de latitud para obtener la suma periódica sb.
+       - Se incorporan los términos adicionales de corrección en longitud y latitud.
+       - Se obtiene la longitud lunar en grados, la latitud lunar en grados y la distancia lunar en kilómetros.
 
-  Descripción:
-    Esta función convierte una fecha en el calendario gregoriano (proporcionada en términos de año, mes y día) a una fecha juliana,
-    que es utilizada comúnmente en astronomía para cálculos de tiempos largos y para evitar los problemas con los calendarios.
-    La función implementa la corrección del calendario gregoriano, que fue introducida después del 15 de octubre de 1582, momento en el cual
-    el calendario juliano fue reemplazado. El ajuste es hecho a través del valor de `b`, que depende del año, mes y día.
-    La fórmula utilizada es:
-    - Si la fecha es posterior al 15 de octubre de 1582, se aplica el ajuste en `b`.
-    - Se calcula el número de días del año (365.25 * year), y se ajusta con el factor `30.6001 * (month + 1)` para el mes y día.
-    - Se suman todos los componentes, incluyendo el valor base de 1720994.5, que corresponde a la fecha juliana del 1 de enero de 4713 a.C.
+    3. **Cálculo de la posición solar (m8axSolPos)**:
+       - Se recibe el día juliano en tiempo dinámico (JDE).
+       - Se calcula la longitud media solar L0.
+       - Se calcula la anomalía media solar M.
+       - Se calcula la excentricidad orbital terrestre e.
+       - Se obtiene la ecuación del centro C mediante los términos periódicos del Sol.
+       - Se calcula la longitud verdadera solar.
+       - Se obtiene la distancia entre la Tierra y el Sol en unidades astronómicas (UA).
 
-    El valor retornado es un número decimal que representa el número de días transcurridos desde la fecha de inicio de la fecha juliana.
+    4. **Cálculo de la fase y fracción iluminada (m8axFaseLunaJDE)**:
+       - Se calcula primero la posición lunar mediante m8axLunaPos().
+       - Se calcula la posición solar mediante m8axSolPos().
+       - Se aplica la corrección de aberración solar utilizando el término 0.0056916 / R.
+       - Se calcula la elongación Luna-Sol, normalizada entre 0 y 360 grados.
+       - Se obtiene el coseno del ángulo de separación utilizando la latitud lunar y la diferencia de longitudes.
+       - Se limita el valor del coseno al intervalo [-1, 1] para evitar errores numéricos.
+       - Se calcula el ángulo de separación psi mediante acos().
+       - Se convierte la distancia solar de unidades astronómicas a kilómetros.
+       - Se calcula el ángulo de fase real mediante atan2(), teniendo en cuenta las distancias Tierra-Luna y Tierra-Sol.
+       - Se obtiene la fracción iluminada mediante la expresión (1 + cos(i)) / 2.
+       - Se devuelve la elongación y la fracción iluminada en la estructura moonData_t.
 
-  Ejemplo:
-    Para la fecha 15 de octubre de 2025, la función calcularía el número correspondiente en el calendario juliano.
-*/
+    5. **Conversión de UTC a tiempo dinámico (m8axFaseLuna)**:
+       - Se recibe el instante Unix mediante el parámetro ep.
+       - Se convierte el instante Unix a día juliano UTC.
+       - Se obtiene el año decimal aproximado.
+       - Se calcula ΔT (TT - UT) en segundos mediante las fórmulas de Espenak y Meeus.
+       - Para fechas anteriores a 2050 se utiliza la expresión polinómica correspondiente.
+       - Para fechas desde 2050 se utiliza la expresión polinómica basada en el parámetro u.
+       - Se convierte ΔT de segundos a días.
+       - Se obtiene el JDE sumando la corrección temporal al día juliano UTC.
+       - Finalmente, se llama a m8axFaseLunaJDE() para realizar el cálculo astronómico completo.
 
-static double _Julian(int32_t year, int32_t month, const double &day)
-{
-  int32_t b, c, e;
-  b = 0;
-  if (month < 3)
-  {
-    year--;
-    month += 12;
-  }
-  if (year > 1582 || (year == 1582 && month > 10) || (year == 1582 && month == 10 && day > 15))
-  {
-    int32_t a;
-    a = year / 100;
-    b = 2 - a + a / 4;
-  }
-  c = 365.25 * year;
-  e = 30.6001 * (month + 1);
-  return b + c + e + day + 1720994.5;
-}
-
-/*
-  Función: _sun_position
-  Propósito: Calcula la posición del sol en el eclíptico, dado un valor de fecha juliana (j).
-
-  Parámetros:
-    - j: El valor de la fecha juliana (un número decimal que representa la fecha en el calendario juliano).
-
-  Retorno:
-    - Devuelve un valor de tipo `double` que representa la longitud del sol en grados eclípticos (0-360°),
-      es decir, la posición del sol a lo largo de su órbita en el plano de la eclíptica en un momento específico.
-
-  Descripción:
-    Esta función calcula la posición del sol a lo largo de su órbita elíptica en el sistema solar, basándose en la fecha juliana proporcionada.
-    El cálculo se realiza utilizando la fórmula estándar de la astronomía para la longitud del sol, que incluye varios parámetros y correcciones
-    para obtener una mayor precisión.
-
-    El proceso incluye los siguientes pasos:
-    1. Se calcula el ángulo de la órbita del sol (n) con la fórmula `360 / 365.2422 * j`, donde `j` es la fecha juliana.
-    2. Se ajusta el valor de `n` para asegurarse de que esté dentro del rango de 0 a 360 grados.
-    3. Se obtiene el ángulo eclíptico inicial (x), y se ajusta para asegurarse de que esté dentro del rango adecuado.
-    4. Luego, se resuelve una ecuación iterativa (Newton-Raphson) para obtener una corrección precisa a la longitud del sol (`dl`).
-    5. Finalmente, la longitud del sol `l` se calcula sumando un término constante a `v`, el valor obtenido de la función trigonométrica `atan`,
-       que depende del ángulo corregido `e`.
-    6. El valor final de `l` es normalizado para que esté entre 0 y 360 grados, y este es el valor retornado, que representa la longitud del sol.
-
-    La longitud del sol es importante en astronomía para determinar diversas variables, como la posición del sol respecto a las estrellas fijas,
-    y se utiliza en el cálculo de fenómenos astronómicos como los equinoccios y los solsticios.
-
-  Ejemplo:
-    Si se pasa un valor de `j = 2451545.0` (la fecha juliana correspondiente al 1 de enero de 2000), la función calcularía la posición del sol
-    en esa fecha, devolviendo un valor entre 0 y 360 grados.
-*/
-
-static double _sun_position(const double &j)
-{
-  double n, x, e, l, dl, v;
-  int32_t i;
-  n = 360 / 365.2422 * j;
-  i = n / 360;
-  n = n - i * 360.0;
-  x = n - 3.762863;
-  x += (x < 0) ? 360 : 0;
-  x *= DEG_TO_RAD;
-  e = x;
-  do
-  {
-    dl = e - .016718 * sin(e) - x;
-    e = e - dl / (1 - .016718 * cos(e));
-  } while (fabs(dl) >= 1e-12);
-  v = 360 / PI * atan(1.01686011182 * tan(e / 2));
-  l = v + 282.596403;
-  i = l / 360;
-  l = l - i * 360.0;
-  return l;
-}
-
-/*
-  Función: _moon_position
-  Propósito: Calcula la posición de la Luna en el eclíptico, dado un valor de fecha juliana (j) y la longitud del sol (ls).
-
-  Parámetros:
-    - j: El valor de la fecha juliana (un número decimal que representa la fecha en el calendario juliano).
-    - ls: La longitud del sol en grados eclípticos, calculada previamente. Representa la posición del sol en su órbita.
-
-  Retorno:
-    - Devuelve un valor de tipo `double` que representa la longitud de la Luna en grados eclípticos (0-360°), es decir, la posición de la Luna
-      a lo largo de su órbita en el plano de la eclíptica en un momento específico.
-
-  Descripción:
-    Esta función calcula la posición de la Luna a lo largo de su órbita en el sistema solar, basándose en la fecha juliana proporcionada y
-    la longitud del sol. El cálculo se realiza utilizando una serie de correcciones empíricas que se utilizan comúnmente en astronomía para
-    modelar el movimiento lunar.
-
-    El proceso incluye los siguientes pasos:
-    1. Se calcula el ángulo del movimiento medio de la Luna (`ms`), que depende de la fecha juliana.
-    2. Se calcula la longitud media del sol (`l`), ajustada para asegurarse de que esté dentro del rango adecuado.
-    3. Se calcula la longitud media de la Luna (`mm`), ajustada también para estar dentro de un rango adecuado.
-    4. Se calcula el valor de la variación lunar (`ev`), que es una corrección basada en la diferencia de las longitudes entre la Luna y el sol.
-    5. Se calcula la excentricidad (`ae`), que es una corrección adicional que depende del ángulo `ms`.
-    6. Se ajusta la longitud de la Luna (`mm`) mediante la corrección de variación y excentricidad.
-    7. Se calcula la corrección de la Luna debido a la excentricidad (`ec`), que se basa en el ángulo `mm`.
-    8. Finalmente, se ajusta la longitud de la Luna (`l`) utilizando la corrección de variación, la corrección de excentricidad y una corrección adicional
-       que involucra un término de segundo orden.
-
-    El resultado final de `l` es la posición de la Luna en el plano eclíptico, y es utilizado para cálculos de la fase lunar, eclipses y otros
-    fenómenos relacionados con el movimiento de la Luna.
-
-  Ejemplo:
-    Si se pasa un valor de `j = 2451545.0` (la fecha juliana correspondiente al 1 de enero de 2000) y `ls = 280.0` (la longitud del sol en esa fecha),
-    la función calcularía la posición de la Luna en esa fecha, devolviendo un valor entre 0 y 360 grados.
-*/
-
-static double _moon_position(const double &j, const double &ls)
-{
-  double ms, l, mm, ev, sms, ae, ec;
-  int32_t i;
-  ms = 0.985647332099 * j - 3.762863;
-  ms += (ms < 0) ? 360.0 : 0;
-  l = 13.176396 * j + 64.975464;
-  i = l / 360;
-  l = l - i * 360.0;
-  l += (l < 0) ? 360 : 0;
-  mm = l - 0.1114041 * j - 349.383063;
-  i = mm / 360;
-  mm -= i * 360.0;
-  ev = 1.2739 * sin((2 * (l - ls) - mm) * DEG_TO_RAD);
-  sms = sin(ms * DEG_TO_RAD);
-  ae = 0.1858 * sms;
-  mm += ev - ae - 0.37 * sms;
-  ec = 6.2886 * sin(mm * DEG_TO_RAD);
-  l += ev + ec - ae + 0.214 * sin(2 * mm * DEG_TO_RAD);
-  l = 0.6583 * sin(2 * (l - ls) * DEG_TO_RAD) + l;
-  return l;
-}
-
-/*
-  Función: _getPhase
-  Propósito: Calcula la fase de la Luna en un momento específico, dada una fecha y una hora.
-
-  Parámetros:
-    - year: El año en formato entero (ej. 2025).
-    - month: El mes en formato entero (1-12).
-    - day: El día del mes en formato entero (1-31).
-    - hour: La hora del día en formato decimal (por ejemplo, 2.5 para 2 horas y 30 minutos).
-
-  Retorno:
-    - Devuelve un objeto de tipo `moonData_t` que contiene dos valores:
-      1. El ángulo de la fase lunar en grados (0-360), representando la posición angular de la Luna en su órbita respecto al Sol.
-      2. El porcentaje de la Luna iluminada (un valor entre 0 y 1).
-
-  Descripción:
-    Esta función calcula la fase de la Luna en un momento específico utilizando la fecha (año, mes, día) y la hora proporcionada. Se basa en dos cálculos
-    astronómicos fundamentales:
-    1. La posición del Sol en la órbita de la Tierra (utilizando la función `_sun_position`).
-    2. La posición de la Luna en su órbita (utilizando la función `_moon_position`).
-
-    El proceso general es el siguiente:
-    1. Se calcula el valor de la fecha juliana con la función `_Julian` ajustando la hora proporcionada para obtener la fracción del día.
-    2. Se calcula la posición del Sol (`ls`) usando la fecha juliana.
-    3. Se calcula la posición de la Luna (`lm`) usando la fecha juliana y la posición del Sol.
-    4. Se calcula el ángulo de la fase lunar (`angle`) como la diferencia entre la posición de la Luna y la del Sol.
-       - Si el ángulo es negativo, se ajusta para que esté en el rango de 0-360 grados.
-    5. El ángulo calculado (`angle`) representa la fase lunar, indicando la posición de la Luna en su órbita.
-    6. Se calcula el porcentaje de la Luna iluminada, utilizando la fórmula `(1 - cos(angle)) / 2`. Esta fórmula se basa en el ángulo de la fase y describe la proporción de la superficie lunar iluminada por el Sol.
-
-    El objeto `moonData_t` que se retorna contiene:
-    - `angle`: El ángulo de fase de la Luna (0-360 grados), que indica en qué fase se encuentra la Luna en relación con el Sol (nueva, creciente, llena, menguante, etc.).
-    - El porcentaje de la Luna iluminada, que varía de 0 (Luna nueva) a 1 (Luna llena).
-
-  Ejemplo:
-    Si se pasa `year = 2025`, `month = 2`, `day = 10`, y `hour = 12.0` (mediodía), la función calculará la fase lunar y el porcentaje de iluminación para ese momento específico, devolviendo un objeto `moonData_t` con los resultados.
+  Efectos secundarios:
+    - No modifica variables globales ni estructuras externas.
+    - Los cálculos se realizan mediante variables locales y constantes.
+    - Devuelve los resultados mediante moonData_t.
+    - Utiliza las tablas astronómicas estáticas M8AX_LR y M8AX_B.
 
   Notas:
-    - El valor de `angle` se encuentra en el rango [0, 360], donde:
-      - 0 grados = Luna nueva
-      - 180 grados = Luna llena
-    - El valor de la fracción iluminada es un número real entre 0 y 1, donde:
-      - 0 = Luna nueva
-      - 1 = Luna llena
+    - Modelo lunar basado en el capítulo 47 de Astronomical Algorithms de Jean Meeus.
+    - Modelo solar basado en el capítulo 25.
+    - Fracción iluminada basada en el capítulo 48.
+    - La teoría lunar utiliza 60 términos para longitud y distancia y 60 términos para latitud.
+    - La distancia lunar se expresa en kilómetros.
+    - La distancia solar se expresa en unidades astronómicas (UA).
+    - La elongación se expresa en grados y representa la separación angular entre la Luna y el Sol.
+    - La fracción iluminada se expresa entre 0 y 1.
+    - Se utiliza tiempo dinámico (TT) mediante la corrección ΔT.
+    - La corrección de aberración solar se aplica antes de calcular la elongación.
+    - La precisión anunciada de menos de 10 segundos de arco en longitud, menos de 4 km en distancia y ±0,003 puntos porcentuales en iluminación debe considerarse pendiente de validación mediante comparación astronómica.
 */
 
-moonData_t moonPhase::_getPhase(const int32_t year, const int32_t month, const int32_t day, const double &hour)
+struct M8AXTermLR
 {
-  const double j{_Julian(year, month, (double)day + hour / 24.0) - 2444238.5};
-  const double ls{_sun_position(j)};
-  const double lm{_moon_position(j, ls)};
-  double angle = lm - ls;
-  angle += (angle < 0) ? 360 : 0;
-  const moonData_t returnValue{
-      (int32_t)angle,
-      (1.0 - cos((lm - ls) * DEG_TO_RAD)) / 2};
-  return returnValue;
+  int8_t d, m, mp, f;
+  int32_t l; // 0,000001 grados
+  int32_t r; // 0,001 km
+};
+static const M8AXTermLR M8AX_LR[60] = {
+    {0, 0, 1, 0, 6288774, -20905355}, {2, 0, -1, 0, 1274027, -3699111}, {2, 0, 0, 0, 658314, -2955968}, {0, 0, 2, 0, 213618, -569925}, {0, 1, 0, 0, -185116, 48888}, {0, 0, 0, 2, -114332, -3149}, {2, 0, -2, 0, 58793, 246158}, {2, -1, -1, 0, 57066, -152138}, {2, 0, 1, 0, 53322, -170733}, {2, -1, 0, 0, 45758, -204586}, {0, 1, -1, 0, -40923, -129620}, {1, 0, 0, 0, -34720, 108743}, {0, 1, 1, 0, -30383, 104755}, {2, 0, 0, -2, 15327, 10321}, {0, 0, 1, 2, -12528, 0}, {0, 0, 1, -2, 10980, 79661}, {4, 0, -1, 0, 10675, -34782}, {0, 0, 3, 0, 10034, -23210}, {4, 0, -2, 0, 8548, -21636}, {2, 1, -1, 0, -7888, 24208}, {2, 1, 0, 0, -6766, 30824}, {1, 0, -1, 0, -5163, -8379}, {1, 1, 0, 0, 4987, -16675}, {2, -1, 1, 0, 4036, -12831}, {2, 0, 2, 0, 3994, -10445}, {4, 0, 0, 0, 3861, -11650}, {2, 0, -3, 0, 3665, 14403}, {0, 1, -2, 0, -2689, -7003}, {2, 0, -1, 2, -2602, 0}, {2, -1, -2, 0, 2390, 10056}, {1, 0, 1, 0, -2348, 6322}, {2, -2, 0, 0, 2236, -9884}, {0, 1, 2, 0, -2120, 5751}, {0, 2, 0, 0, -2069, 0}, {2, -2, -1, 0, 2048, -4950}, {2, 0, 1, -2, -1773, 4130}, {2, 0, 0, 2, -1595, 0}, {4, -1, -1, 0, 1215, -3958}, {0, 0, 2, 2, -1110, 0}, {3, 0, -1, 0, -892, 3258}, {2, 1, 1, 0, -810, 2616}, {4, -1, -2, 0, 759, -1897}, {0, 2, -1, 0, -713, -2117}, {2, 2, -1, 0, -700, 2354}, {2, 1, -2, 0, 691, 0}, {2, -1, 0, -2, 596, 0}, {4, 0, 1, 0, 549, -1423}, {0, 0, 4, 0, 537, -1117}, {4, -1, 0, 0, 520, -1571}, {1, 0, -2, 0, -487, -1739}, {2, 1, 0, -2, -399, 0}, {0, 0, 2, -2, -381, -4421}, {1, 1, 1, 0, 351, 0}, {3, 0, -2, 0, -340, 0}, {4, 0, -3, 0, 330, 0}, {2, -1, 2, 0, 327, 0}, {0, 2, 1, 0, -323, 1165}, {1, 1, -1, 0, 299, 0}, {2, 0, 3, 0, 294, 0}, {2, 0, -1, -2, 0, 8752}};
+struct M8AXTermB
+{
+  int8_t d, m, mp, f;
+  int32_t b; // 0,000001 grados
+};
+static const M8AXTermB M8AX_B[60] = {
+    {0, 0, 0, 1, 5128122}, {0, 0, 1, 1, 280602}, {0, 0, 1, -1, 277693}, {2, 0, 0, -1, 173237}, {2, 0, -1, 1, 55413}, {2, 0, -1, -1, 46271}, {2, 0, 0, 1, 32573}, {0, 0, 2, 1, 17198}, {2, 0, 1, -1, 9266}, {0, 0, 2, -1, 8822}, {2, -1, 0, -1, 8216}, {2, 0, -2, -1, 4324}, {2, 0, 1, 1, 4200}, {2, 1, 0, -1, -3359}, {2, -1, -1, 1, 2463}, {2, -1, 0, 1, 2211}, {2, -1, -1, -1, 2065}, {0, 1, -1, -1, -1870}, {4, 0, -1, -1, 1828}, {0, 1, 0, 1, -1794}, {0, 0, 0, 3, -1749}, {0, 1, -1, 1, -1565}, {1, 0, 0, 1, -1491}, {0, 1, 1, 1, -1475}, {0, 1, 1, -1, -1410}, {0, 1, 0, -1, -1344}, {1, 0, 0, -1, -1335}, {0, 0, 3, 1, 1107}, {4, 0, 0, -1, 1021}, {4, 0, -1, 1, 833}, {0, 0, 1, -3, 777}, {4, 0, -2, 1, 671}, {2, 0, 0, -3, 607}, {2, 0, 2, -1, 596}, {2, -1, 1, -1, 491}, {2, 0, -2, 1, -451}, {0, 0, 3, -1, 439}, {2, 0, 2, 1, 422}, {2, 0, -3, -1, 421}, {2, 1, -1, 1, -366}, {2, 1, 0, 1, -351}, {4, 0, 0, 1, 331}, {2, -1, 1, 1, 315}, {2, -2, 0, -1, 302}, {0, 0, 1, 3, -283}, {2, 1, 1, -1, -229}, {1, 1, 0, -1, 223}, {1, 1, 0, 1, 223}, {0, 1, -2, -1, -220}, {2, 1, -1, -1, -220}, {1, 0, 1, 1, -185}, {2, -1, -2, -1, 181}, {0, 1, 2, 1, -177}, {4, 0, -2, -1, 176}, {4, -1, -1, -1, 166}, {1, 0, 1, -1, -164}, {4, 0, 1, -1, 132}, {1, 0, -1, -1, -119}, {4, -1, 0, -1, 115}, {2, -2, 0, 1, 107}};
+
+// Luna: longitud ( grados, equinoccio medio de la fecha ), latitud ( grados ) y distancia ( km ) para un instante
+// dado como dia juliano en tiempo dinamico ( jde ).
+static void m8axLunaPos(double jde, double &lon, double &lat, double &dist)
+{
+  const double T = (jde - 2451545.0) / 36525.0;
+  const double Lp = 218.3164477 + (481267.88123421 + (-0.0015786 + (1.0 / 538841.0 - T / 65194000.0) * T) * T) * T;
+  const double D = 297.8501921 + (445267.1114034 + (-0.0018819 + (1.0 / 545868.0 - T / 113065000.0) * T) * T) * T;
+  const double M = 357.5291092 + (35999.0502909 + (-0.0001536 + T / 24490000.0) * T) * T;
+  const double Mp = 134.9633964 + (477198.8675055 + (0.0087414 + (1.0 / 69699.9 + T / 14712000.0) * T) * T) * T;
+  const double F = 93.2720950 + (483202.0175233 + (-0.0036539 + (-1.0 / 3526000.0 + T / 863310000.0) * T) * T) * T;
+  const double A1 = fmod(119.75 + 131.849 * T, 360.0) * DEG_TO_RAD;
+  const double A2 = fmod(53.09 + 479264.290 * T, 360.0) * DEG_TO_RAD;
+  const double A3 = fmod(313.45 + 481266.484 * T, 360.0) * DEG_TO_RAD;
+  const double E = 1.0 + (-0.002516 - 0.0000074 * T) * T;
+  const double E2 = E * E;
+  const double Lr = fmod(Lp, 360.0) * DEG_TO_RAD;
+  const double Dr = fmod(D, 360.0) * DEG_TO_RAD;
+  const double Mr = fmod(M, 360.0) * DEG_TO_RAD;
+  const double Mpr = fmod(Mp, 360.0) * DEG_TO_RAD;
+  const double Fr = fmod(F, 360.0) * DEG_TO_RAD;
+  double sl = 0.0, sr = 0.0, sb = 0.0;
+  for (int i = 0; i < 60; i++)
+  {
+    const M8AXTermLR &t = M8AX_LR[i];
+    const double arg = t.d * Dr + t.m * Mr + t.mp * Mpr + t.f * Fr;
+    const double fe = (t.m == 0) ? 1.0 : ((t.m == 1 || t.m == -1) ? E : E2);
+    sl += t.l * fe * sin(arg);
+    sr += t.r * fe * cos(arg);
+  }
+  for (int i = 0; i < 60; i++)
+  {
+    const M8AXTermB &t = M8AX_B[i];
+    const double arg = t.d * Dr + t.m * Mr + t.mp * Mpr + t.f * Fr;
+    const double fe = (t.m == 0) ? 1.0 : ((t.m == 1 || t.m == -1) ? E : E2);
+    sb += t.b * fe * sin(arg);
+  }
+  sl += 3958.0 * sin(A1) + 1962.0 * sin(Lr - Fr) + 318.0 * sin(A2);
+  sb += -2235.0 * sin(Lr) + 382.0 * sin(A3) + 175.0 * sin(A1 - Fr) + 175.0 * sin(A1 + Fr) + 127.0 * sin(Lr - Mpr) - 115.0 * sin(Lr + Mpr);
+  lon = fmod(Lp + sl / 1000000.0, 360.0);
+  if (lon < 0)
+    lon += 360.0;
+  lat = sb / 1000000.0;
+  dist = 385000.56 + sr / 1000.0;
+}
+
+// Sol ( Meeus cap. 25 ): longitud verdadera ( grados ) y distancia a la Tierra ( UA ).
+static void m8axSolPos(double jde, double &lon, double &distUA)
+{
+  const double T = (jde - 2451545.0) / 36525.0;
+  const double L0 = fmod(280.46646 + T * (36000.76983 + T * 0.0003032), 360.0);
+  const double M = 357.52911 + T * (35999.05029 - 0.0001537 * T);
+  const double e = 0.016708634 - T * (0.000042037 + 0.0000001267 * T);
+  const double Mr = fmod(M, 360.0) * DEG_TO_RAD;
+  const double C = (1.914602 - T * (0.004817 + 0.000014 * T)) * sin(Mr) + (0.019993 - 0.000101 * T) * sin(2.0 * Mr) + 0.000289 * sin(3.0 * Mr);
+  lon = fmod(L0 + C, 360.0);
+  if (lon < 0)
+    lon += 360.0;
+  distUA = 1.000001018 * (1.0 - e * e) / (1.0 + e * cos(Mr + C * DEG_TO_RAD));
+}
+
+// Fase para un instante en dia juliano de tiempo dinamico. angle = elongacion Luna-Sol ( 0 nueva, 180 llena ),
+// percentLit = fraccion iluminada del disco ( 0 a 1 ) calculada con el angulo de fase real.
+static moonData_t m8axFaseLunaJDE(double jde)
+{
+  double lm, bm, dm, ls, R;
+  m8axLunaPos(jde, lm, bm, dm);
+  m8axSolPos(jde, ls, R);
+  ls -= 0.0056916 / R; // aberracion del Sol. La nutacion afecta igual a los dos y se cancela en la elongacion
+  double dl = fmod(lm - ls, 360.0);
+  if (dl < 0)
+    dl += 360.0;
+  double cpsi = cos(bm * DEG_TO_RAD) * cos(dl * DEG_TO_RAD);
+  if (cpsi > 1.0)
+    cpsi = 1.0;
+  if (cpsi < -1.0)
+    cpsi = -1.0;
+  const double psi = acos(cpsi);
+  const double Rkm = 149597870.7 * R;
+  const double i = atan2(Rkm * sin(psi), dm - Rkm * cpsi);
+  const moonData_t r{(int32_t)dl, (1.0 + cos(i)) / 2.0};
+  return r;
+}
+
+// M8AX - Fase lunar a partir de un epoch en UTC ( en este fichero ya se le resta la zona horaria antes de llamar )
+static moonData_t m8axFaseLuna(uint32_t ep)
+{
+  const double utc = (double)ep; // ya llega en UTC
+  const double jd = utc / 86400.0 + 2440587.5;
+  const double y = 2000.0 + (jd - 2451545.0) / 365.2425;
+  double dT; // TT - UT en segundos ( Espenak y Meeus )
+  if (y < 2050.0)
+  {
+    const double t = y - 2000.0;
+    dT = 62.92 + 0.32217 * t + 0.005589 * t * t;
+  }
+  else
+  {
+    const double u = (y - 1820.0) / 100.0;
+    dT = -20.0 + 32.0 * u * u - (y < 2150.0 ? 0.5628 * (2150.0 - y) : 0.0);
+  }
+  return m8axFaseLunaJDE(jd + dT / 86400.0);
 }
 
 /*
@@ -3471,8 +3497,8 @@ void tDisplay_MinerScreen(unsigned long mElapsed)
 
     7. **Cálculo de la fase de la luna**:
        - Se extrae la fecha y la hora actual en variables separadas.
-       - Se usa la estructura `tm` y `mktime()` para convertir la fecha a formato `time_t`.
-       - Se obtiene la fase de la luna con `myMoonPhase.getPhase()`.
+       - Se usa la estructura `tm` y `m8axMktime()` para convertir la fecha a epoch sin signo.
+       - Se obtiene la fase de la luna con `m8axFaseLuna()`.
        - Se calcula el porcentaje iluminado de la luna y se imprime en la pantalla.
 
     8. **Actualización final**:
@@ -3485,7 +3511,7 @@ void tDisplay_MinerScreen(unsigned long mElapsed)
 
   Notas:
     - La función `obtenerDiaSemana()` convierte una fecha en string en el nombre del día de la semana correspondiente.
-    - Se usa `mktime()` para calcular la fecha en `time_t`, lo que permite obtener la fase lunar correctamente.
+    - Se usa `m8axMktime()` para calcular el epoch sin signo (vale despues de 2038), lo que permite obtener la fase lunar correctamente.
     - `esp_random()` no se usa aquí, pero podría añadirse para variar la visualización de ciertos elementos dinámicos.
 */
 
@@ -3544,12 +3570,12 @@ void tDisplay_ClockScreen(unsigned long mElapsed)
   timeinfo.tm_min = minuto;       // Minutos
   timeinfo.tm_sec = segundo;      // Segundos
   timeinfo.tm_isdst = -1;         // Determina si es horario de verano (automático)
-  // Convertir a time_t
-  time_t cadenaDeTiempo = mktime(&timeinfo);
-  moon = mymoonPhase.getPhase(cadenaDeTiempo);
+  // Convertir a epoch sin signo (sin time_t, vale despues de 2038)
+  uint32_t cadenaDeTiempo = m8axMktime(&timeinfo);
+  moon = m8axFaseLuna(cadenaDeTiempo - (uint32_t)(3600L * Settings.Timezone));
   double porcentajeIluminado = moon.percentLit * 100;
   char porcentajeTexto[10];
-  snprintf(porcentajeTexto, sizeof(porcentajeTexto), "%.2f%%", porcentajeIluminado);
+  snprintf(porcentajeTexto, sizeof(porcentajeTexto), porcentajeIluminado >= 99.9995 ? "%.0f%%" : "%.3f%%", porcentajeIluminado);
   background.setFreeFont(FSSBO9);
   background.setTextSize(1);
   background.setTextDatum(TL_DATUM);
@@ -3840,10 +3866,10 @@ void tDisplay_BTCprice(unsigned long mElapsed)
 
     3. **Conversión de fecha y hora a estructura `tm`**:
        - Se extraen día, mes, año, hora y minutos desde las cadenas `dataa.currentDate` y `dataa.currentTime`.
-       - Se llena la estructura `tm` con estos valores y se convierte a `time_t` con `mktime()`.
+       - Se llena la estructura `tm` con estos valores y se convierte a epoch sin signo con `m8axMktime()`.
 
     4. **Cálculo de la fase lunar**:
-       - Se obtiene la fase de la luna con `mymoonPhase.getPhase(cadenaDeTiempo)`.
+       - Se obtiene la fase de la luna con `m8axFaseLuna()`.
        - Se calcula el porcentaje de iluminación de la luna y se convierte a texto (`porcentajeTexto`).
        - Se construye la cadena `datoslunarelogrande` con la información lunar.
 
@@ -3861,7 +3887,7 @@ void tDisplay_BTCprice(unsigned long mElapsed)
   Notas:
     - `data.currentTime` muestra la hora actual en formato HH:MM.
     - `dataa.currentDate` es la fecha en formato DD/MM/YYYY.
-    - `mymoonPhase.getPhase()` calcula la fase lunar basada en `time_t`.
+    - `m8axFaseLuna()` calcula la fase lunar a partir de un epoch en UTC.
     - `percentLit` indica el porcentaje de iluminación de la luna.
 
   Efectos secundarios:
@@ -3899,12 +3925,12 @@ void tDisplay_m8axScreen1(unsigned long mElapsed)
   timeinfo.tm_min = minuto;       // Minutos
   timeinfo.tm_sec = segundo;      // Segundos
   timeinfo.tm_isdst = -1;         // Determina si es horario de verano (automático)
-  // Convertir a time_t
-  time_t cadenaDeTiempo = mktime(&timeinfo);
-  moon = mymoonPhase.getPhase(cadenaDeTiempo);
+  // Convertir a epoch sin signo (sin time_t, vale despues de 2038)
+  uint32_t cadenaDeTiempo = m8axMktime(&timeinfo);
+  moon = m8axFaseLuna(cadenaDeTiempo - (uint32_t)(3600L * Settings.Timezone));
   double porcentajeIluminado = moon.percentLit * 100;
   char porcentajeTexto[10];
-  snprintf(porcentajeTexto, sizeof(porcentajeTexto), "%.2f%%", porcentajeIluminado);
+  snprintf(porcentajeTexto, sizeof(porcentajeTexto), porcentajeIluminado >= 99.9995 ? "%.0f%%" : "%.3f%%", porcentajeIluminado);
   String datoslunarelogrande = "Luna.Ilu - " + String(porcentajeTexto);
   background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
@@ -5510,9 +5536,8 @@ static bool wcEsVerano(int64_t utc, int16_t offMin, DstRegla r)
 {
   if (r == DST_NINGUNO)
     return false;
-  time_t t = (time_t)utc;
   struct tm g;
-  gmtime_r(&t, &g);
+  m8axGmtime((uint32_t)utc, &g);
   int y = g.tm_year + 1900;
   switch (r)
   {
@@ -5545,8 +5570,7 @@ static bool wcEsVerano(int64_t utc, int16_t offMin, DstRegla r)
 static bool wcHoraLocal(int64_t utc, const CiudadHora &c, struct tm *out)
 {
   bool v = wcEsVerano(utc, c.offMin, c.dst);
-  time_t t = (time_t)(utc + (c.offMin + (v ? 60 : 0)) * 60LL);
-  gmtime_r(&t, out);
+  m8axGmtime((uint32_t)(utc + (c.offMin + (v ? 60 : 0)) * 60LL), out);
   return v;
 }
 
@@ -5632,9 +5656,8 @@ void tDisplay_m8axScreen16(unsigned long mElapsed)
   }
   else
   {
-    time_t tl = (time_t)epochLocal;
     struct tm loc;
-    gmtime_r(&tl, &loc);
+    m8axGmtime((uint32_t)epochLocal, &loc);
     char cab[80];
     snprintf(cab, sizeof(cab), "%02d:%02d:%02d - %02d/%02d/%04d - %s KH/s - %sC - %s",
              loc.tm_hour, loc.tm_min, loc.tm_sec, loc.tm_mday, loc.tm_mon + 1, loc.tm_year + 1900,
@@ -6009,6 +6032,34 @@ void monedaYdado(unsigned long mElapsed)
   actualizarcalen = 0;
   int dado = esp_random() % 6 + 1; // Números del 1 al 6
   int moneda = esp_random() % 2;   // 0 (cara), 1 (cruz)
+  static uint32_t monedaCaras = 0, monedaCruces = 0;
+  static uint32_t dadoCuenta[6] = {0, 0, 0, 0, 0, 0};
+  static uint32_t lanzamientos = 0;
+  if (lanzamientos >= 4000000000UL)
+  {
+    monedaCaras /= 2;
+    monedaCruces /= 2;
+    for (int i = 0; i < 6; i++)
+      dadoCuenta[i] /= 2;
+    lanzamientos = monedaCaras + monedaCruces;
+  }
+  lanzamientos++;
+  if (moneda == 0)
+    monedaCaras++;
+  else
+    monedaCruces++;
+  dadoCuenta[dado - 1]++;
+  Serial.printf("M8AX - >>> Moneda: %lu Caras ( %.2f%% ) | %lu Cruces ( %.2f%% ) | Lanzamientos %lu\n",
+                (unsigned long)monedaCaras, monedaCaras * 100.0 / lanzamientos,
+                (unsigned long)monedaCruces, monedaCruces * 100.0 / lanzamientos,
+                (unsigned long)lanzamientos);
+  Serial.printf("M8AX - >>> Dado: 1=%lu ( %.2f%% ) | 2=%lu ( %.2f%% ) | 3=%lu ( %.2f%% ) | 4=%lu ( %.2f%% ) | 5=%lu ( %.2f%% ) | 6=%lu ( %.2f%% )\n",
+                (unsigned long)dadoCuenta[0], dadoCuenta[0] * 100.0 / lanzamientos,
+                (unsigned long)dadoCuenta[1], dadoCuenta[1] * 100.0 / lanzamientos,
+                (unsigned long)dadoCuenta[2], dadoCuenta[2] * 100.0 / lanzamientos,
+                (unsigned long)dadoCuenta[3], dadoCuenta[3] * 100.0 / lanzamientos,
+                (unsigned long)dadoCuenta[4], dadoCuenta[4] * 100.0 / lanzamientos,
+                (unsigned long)dadoCuenta[5], dadoCuenta[5] * 100.0 / lanzamientos);
   tft.setTextColor(TFT_WHITE);
   tft.setCursor(108, 88);
   tft.setTextSize(1);
@@ -8279,7 +8330,7 @@ void tDisplay_Ajedrez(unsigned long mElapsed)
     // ---- Partida ----
     if (ch.estado == 0)
     {
-      if (now >= ch.siguiente)
+      if (m8axPlazoVencido(now, ch.siguiente))
       {
         ChMove m;
         if (chElegir(ch.g, m, CH_PROF, CH_TIEMPO_MS, ch.hist, ch.nHist))
@@ -8305,8 +8356,10 @@ void tDisplay_Ajedrez(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -8913,7 +8966,7 @@ void tDisplay_Tetris(unsigned long mElapsed)
     // ---- Partida ----
     if (!tt.estado)
     {
-      if (now >= siguiente)
+      if (m8axPlazoVencido(now, siguiente))
       {
         ttPaso(b);
         siguiente = millis() + ttPasoMs();
@@ -8933,8 +8986,10 @@ void tDisplay_Tetris(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -9382,7 +9437,7 @@ void tDisplay_Primos(unsigned long mElapsed)
 
     if (pm.fase != 2)
     {
-      if (now >= siguiente)
+      if (m8axPlazoVencido(now, siguiente))
       {
         pmPaso();
         siguiente = millis() + pmPasoMs();
@@ -9396,8 +9451,10 @@ void tDisplay_Primos(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -9775,7 +9832,7 @@ void tDisplay_Fractal(unsigned long mElapsed)
       if (fr.paso == FRAC_H) // terminado: a esperar
         fr.holdHasta = millis() + FRAC_HOLD_MS;
     }
-    else if (now >= fr.holdHasta) // toca otro fractal nuevo
+    else if (m8axPlazoVencido(now, fr.holdHasta)) // toca otro fractal nuevo
     {
       fracNuevo();
       tft.fillRect(0, 0, 320, FRAC_H, TFT_BLACK);
@@ -10471,7 +10528,7 @@ static void galIA(unsigned long now)
       int d = a->x + 6 + lead - cx;
       if (abs(d) > 3)
         dir = (d > 0) ? 1 : -1;
-      if (abs(d) <= 5 && now >= galM->disparoAt)
+      if (abs(d) <= 5 && m8axPlazoVencido(now, galM->disparoAt))
         galDisparo();
     }
   }
@@ -10542,7 +10599,7 @@ static void galFrame(unsigned long now)
   }
 
   int cx = galM->nx + 6;
-  bool vulnerable = (galM->estado == 0 && now >= galM->inmuneHasta);
+  bool vulnerable = (galM->estado == 0 && m8axPlazoVencido(now, galM->inmuneHasta));
 
   for (int i = 0; i < GAL_N; i++)
   {
@@ -10603,7 +10660,7 @@ static void galFrame(unsigned long now)
     }
   }
 
-  if (galM->estado != 3 && now >= galM->picadoAt)
+  if (galM->estado != 3 && m8axPlazoVencido(now, galM->picadoAt))
   {
     int picando = 0;
     for (int i = 0; i < GAL_N; i++)
@@ -10637,7 +10694,7 @@ static void galFrame(unsigned long now)
   {
     if (galM->estado == 0)
       galIA(now);
-    uint16_t col = (now < galM->inmuneHasta) ? TFT_CYAN : TFT_WHITE;
+    uint16_t col = (!m8axPlazoVencido(now, galM->inmuneHasta)) ? TFT_CYAN : TFT_WHITE;
     if (galM->nx != galM->nxPintada || col != galM->nCol)
     {
       tft.fillRect(galM->nxPintada, GAL_SHIPY, GAL_SW, GAL_SH, TFT_BLACK);
@@ -10768,7 +10825,7 @@ void tDisplay_Galaxian(unsigned long mElapsed)
   {
     unsigned long now = millis();
 
-    if (now >= siguiente)
+    if (m8axPlazoVencido(now, siguiente))
     {
       galFrame(now);
       siguiente = millis() + GAL_FRAME_MS;
@@ -10780,8 +10837,10 @@ void tDisplay_Galaxian(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -11896,7 +11955,7 @@ void tDisplay_Asteroides(unsigned long mElapsed)
   {
     unsigned long now = millis();
 
-    if (now >= siguiente)
+    if (m8axPlazoVencido(now, siguiente))
     {
       astFrame(now);
       astTextos(false);
@@ -11909,8 +11968,10 @@ void tDisplay_Asteroides(unsigned long mElapsed)
       lastMiningUpdate = now;
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -12660,7 +12721,7 @@ void tDisplay_FlappyHash(unsigned long mElapsed)
   {
     unsigned long now = millis();
 
-    if (now >= siguiente)
+    if (m8axPlazoVencido(now, siguiente))
     {
       fhFrame();
       fhTextos(false);
@@ -12674,8 +12735,10 @@ void tDisplay_FlappyHash(unsigned long mElapsed)
       mineria = getMiningData(mElapsed);
       snprintf(hashStr, sizeof(hashStr), "%s", mineria.currentHashRate.c_str());
       fhPonHash((int)(mineria.currentHashRate.toFloat() + 0.5f)); // el pajaro ES el hashrate
-      time_t epoch = (time_t)timeClient.getEpochTime();
-      struct tm *ti = localtime(&epoch);
+      uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+      struct tm ti_buf;
+      m8axGmtime((uint32_t)epoch, &ti_buf);
+      struct tm *ti = &ti_buf;
       snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", ti->tm_hour, ti->tm_min, ti->tm_sec);
       if (strcmp(horaStr, lastHora) != 0 || strcmp(hashStr, lastHash) != 0)
       {
@@ -12704,7 +12767,7 @@ void tDisplay_FlappyHash(unsigned long mElapsed)
  *
  * Esta función realiza múltiples tareas en cada ejecución:
  *
- * 1. Obtiene la hora actual en formato UNIX (epoch) y la convierte a una estructura de tiempo local.
+ * 1. Obtiene la hora actual en formato UNIX (epoch) y la convierte a una estructura de fecha y hora.
  * 2. Si el sistema ya ha arrancado (startTime > 0), actualiza los valores máximos y mínimos de:
  *    - Hashrate (KH/s)
  *    - Temperatura del minero
@@ -12729,8 +12792,9 @@ void tDisplay_FlappyHash(unsigned long mElapsed)
 void analiCadaSegundo(unsigned long frame)
 {
   unsigned long epochTime = timeClient.getEpochTime();
-  time_t epochT = (time_t)epochTime;
-  struct tm *t = localtime(&epochT);
+  struct tm t_buf;
+  m8axGmtime((uint32_t)epochTime, &t_buf);
+  struct tm *t = &t_buf;
   int dia = t->tm_mday;
   int mes = t->tm_mon + 1;
   int anio = t->tm_year + 1900;
@@ -12831,7 +12895,7 @@ void analiCadaSegundo(unsigned long frame)
     BOT_TOKEN = Settings.botTelegram;
     CHAT_ID = Settings.ChanelIDTelegram;
     zonilla = Settings.Timezone;
-    startTime = (epochTime > 1700000000UL && epochTime < 4102444800UL) ? epochTime : 0;
+    startTime = (epochTime > 1700000000UL) ? epochTime : 0;
     diadecambios = dia;
     anterBTC = monedilla.btcPrice.toFloat();
   }
@@ -12924,7 +12988,8 @@ void analiCadaSegundo(unsigned long frame)
     tft.println("");
     tft.setTextSize(2);
     tft.setTextColor(TFT_WHITE);
-    tft.println("     ... By M8AX ..."), delay(3000);
+    tft.println("     ... By M8AX ...");
+    delay(3000);
   }
 }
 
@@ -12938,6 +13003,21 @@ void analiCadaSegundo(unsigned long frame)
 
 void tDisplay_AnimateCurrentScreen(unsigned long frame)
 {
+  if (giroPendiente)
+  {
+    giroPendiente = false;
+    tft.setRotation(flipRotation(tft.getRotation()));
+    tft.fillScreen(TFT_BLACK); // fuera los restos de antes
+
+    // las pantallas que pintan el fondo una sola vez lo vuelven a pintar
+    actualizarc = actualizarcalen = actual = actuanot = correccion = 0;
+
+    // juegos y animaciones: que se repinten enteros, como al entrar en ellos
+    unsigned long antes = millis() - 3000;
+    vidaUlt = fracUlt = nbdUlt = galUlt = astUlt = fhUlt = antes;
+    ch.ultLlamada = tt.ultLlamada = pm.ultLlamada = antes;
+  }
+
   ContadorEspecial++;
   uncontadormas++;
   if (ContadorEspecial % 5 == 0)

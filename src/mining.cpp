@@ -116,9 +116,7 @@ bool checkPoolInactivity(unsigned int keepAliveTime, unsigned long inactivityTim
 
   // If no shares sent to pool
   // send something to pool to hold socket oppened
-  if (time_now < mLastTXtoPool) // 32bit wrap
-    mLastTXtoPool = time_now;
-  if (time_now > mLastTXtoPool + keepAliveTime)
+  if ((uint32_t)(time_now - mLastTXtoPool) > keepAliveTime)
   {
     mLastTXtoPool = time_now;
     Serial.println("  M8AX - Enviando  : Mantener Conexión Activa Y Sugerir Dificultad");
@@ -323,9 +321,7 @@ void runStratumWorker(void *name)
 
     {
       uint32_t time_now = millis();
-      if (time_now < last_job_time) // 32bit wrap
-        last_job_time = time_now;
-      if (time_now >= last_job_time + 10 * 60 * 1000) // 10minutes without job
+      if ((uint32_t)(time_now - last_job_time) >= 10 * 60 * 1000) // 10minutes without job
       {
         client.stop();
         isMinerSuscribed = false;
@@ -1251,20 +1247,15 @@ void runMonitor(void *name)
   uint32_t seconds_elapsed = 0;
 
   totalKHashes = (Mhashes * 1000) + hashes / 1000;
-  uint32_t last_update_millis = millis();
   uint32_t uptime_frac = 0;
 
   while (1)
   {
     uint32_t now_millis = millis();
-    if (now_millis < last_update_millis)
-      now_millis = last_update_millis;
-
     uint32_t mElapsed = now_millis - mLastCheck;
     if (mElapsed >= 1000)
     {
       mLastCheck = now_millis;
-      last_update_millis = now_millis;
       unsigned long currentKHashes = (Mhashes * 1000) + hashes / 1000;
       elapsedKHs = currentKHashes - totalKHashes;
       totalKHashes = currentKHashes;
