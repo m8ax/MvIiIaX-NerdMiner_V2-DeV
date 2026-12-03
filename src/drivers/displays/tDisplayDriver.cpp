@@ -2505,13 +2505,13 @@ String getQuote()
   int attempts = 0;
   const int maxAttempts = 5; // Número máximo de intentos
 
-  while (httpResponseCode <= 0 && attempts < maxAttempts)
+  while (httpResponseCode != 200 && attempts < maxAttempts)
   {
     // Realizar la solicitud GET
     httpResponseCode = http.GET();
     attempts++;
     taskYIELD();
-    if (httpResponseCode > 0)
+    if (httpResponseCode == 200)
     {
       String payload = http.getString();
 
@@ -2542,7 +2542,7 @@ String getQuote()
     }
   }
 
-  if (attempts == maxAttempts)
+  if (httpResponseCode != 200)
   {
     Serial.println("M8AX - Se Alcanzó El Número Máximo De Intentos...");
   }
@@ -2787,9 +2787,11 @@ void dibujarReloj(int horas, int minutos, int segundos, String dia, String mes, 
     tft.print("RICO");
   }
   dibujarPorcentajeLunar(281, 84, 25, porcentajeIluminado);
-  if (mirarTiempo == 0 || ciudad == "ERROR" || (minutos % 10 == 0 && segundos == 0))
+  static unsigned long ultIntentoCiudad = 0;
+  if (mirarTiempo == 0 || (minutos % 10 == 0 && segundos == 0) || (ciudad == "ERROR" && millis() - ultIntentoCiudad > 60000UL))
   {
     mirarTiempo = 1;
+    ultIntentoCiudad = millis();
     std::pair<String, String> resultado = obtenerCiudadYTemperatura(getPublicIP());
     // Verificar si los valores fueron obtenidos correctamente
     if (resultado.first != "" && resultado.second != "")
@@ -12986,10 +12988,8 @@ void analiCadaSegundo(unsigned long frame)
     tft.println(mensaje1);
     tft.setTextSize(1);
     tft.println("");
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_WHITE);
-    tft.println("     ... By M8AX ...");
-    delay(3000);
+    tft.setTextSize(2), tft.setTextColor(TFT_WHITE);
+    tft.println("     ... By M8AX ..."), delay(3000);
   }
 }
 

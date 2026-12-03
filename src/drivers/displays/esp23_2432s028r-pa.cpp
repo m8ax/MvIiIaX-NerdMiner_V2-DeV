@@ -92,7 +92,7 @@
  *
  *                                 HASHRATE - 380 / 390 KH/S
  *
- *                     Tmp. De Programación 26H - 24465 Líneas De Código
+ *                     Tmp. De Programación 27H - 25290 Líneas De Código
  *                     -------------------------------------------------
  *
  ****************************************************************************************************************/
@@ -2561,6 +2561,7 @@ static const char WEB_CSS[] PROGMEM =
     ".b{display:inline-block;padding:6px 12px;background:#f7931a;color:#0f1419;border-radius:6px;cursor:pointer;margin-right:8px}"
     ".n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
     ".s{color:#8b98a5;font-size:12px;white-space:nowrap}"
+    "select{width:100%;padding:8px;margin-bottom:8px;background:#0f1419;color:#d7dde4;border:1px solid #f7931a;border-radius:6px;font:inherit}"
     "@media(max-width:560px){"
     ".r{flex-wrap:wrap}"
     ".n{flex:1 1 calc(100% - 60px)}"
@@ -2616,6 +2617,16 @@ static const char WEB_CSS[] PROGMEM =
     "fetch('/r',{method:'POST'})"
     ".then(function(){document.body.innerHTML='<p style=padding:20px>Reiniciando... Recarga La Página En Unos 30 Segundos...<br><br><br>Mientras... Si Te Apetece, Puedes Ver Mi Canal De Youtube Y Suscribirte xD - <a href=\"https://youtube.com/m8ax\" target=\"_blank\" rel=\"noopener noreferrer\">https://youtube.com/m8ax</a></p>'})"
     ".catch(function(){alert('Error')})}"
+    "function ps(s){"
+    "fetch('/s?n='+s.value,{method:'POST'})"
+    ".then(function(r){if(!r.ok)r.text().then(function(t){alert(t)})})"
+    ".catch(function(){alert('Error')})}"
+    "function lz(){"
+    "fetch('/l',{method:'POST'})"
+    ".then(function(r){return r.text()})"
+    ".then(function(t){document.getElementById('lz').textContent=t=='ON'?'Apagar Pantalla':'Encender Pantalla'})"
+    ".catch(function(){alert('Error')});"
+    "return false}"
 
     /* NODOS ANIMADOS */
     "(()=>{"
@@ -2668,6 +2679,99 @@ static const char WEB_CSS[] PROGMEM =
 static bool rutaOk(const char *p) { return p[0] == '/' && !strstr(p, ".."); }
 
 static void webEnv(const char *s) { web.sendContent(s, strlen(s)); }
+
+void esp32_2432S028R_AlternateScreenState(void); // se define mas abajo
+
+static const char *const WEB_PANT[] = {
+    "Minero - Pantalla Principal: Hashrate, Pool Y Datos De Minado",                       // 0  MinerScreen
+    "Precio BTC - Precio En Grande, Altura De Bloque, Hashrate Y Fecha",                   // 1  BTCprice
+    "Reloj - Hora Y Fecha",                                                                // 2  ClockScreen
+    "Tiempo - Temperatura, Humedad, Presión, Viento, Lluvia, UV Y Previsión",              // 3  WeatherScreen
+    "ECG Hashrate - Electro Con Los Últimos 30 Min De Hashrate",                           // 4  ECGScreen
+    "Gran Hash - Hora, Fecha, Precio BTC A 1 Día Y 1 Semana Y Barra De Hash/s",            // 5  granHash
+    "Hash Gigante - Hashrate En Números Gigantes Con Barra De Criptos",                    // 6  hashGigante
+    "Reloj Rico / No Rico - Hora, Fecha, KH/s, Bloques Válidos Y Barras De KH/s Y 24 H",   // 7  RelojDeNumeros
+    "Frases Bitcoin - Frases Aleatorias Sobre Bitcoin",                                    // 8  m8axScreen7
+    "Datos Del Minero - KH/s, WiFi, Ciudad, Temperatura Y Enlaces",                        // 9  m8axScreen1
+    "Calendario - Calendario Del Mes Con La Hora En Dígitos",                              // 10 m8axScreen2
+    "Factorización Nerd - Factorizando Números Y Datos Nerd ( GH/Día, GOPS, MOPS, TOPS )", // 11 MegaNerd
+    "Noticias - Noticias Numeradas Con Hora, Fecha, KH/s, Temperatura Y Rico / No Rico",   // 12 m8axScreen5
+    "Frases - Frases Numeradas Con Fecha, KH/s, Temperatura Y Rico / No Rico",             // 13 m8axScreen6
+    "Banner M8AX - Banner Animado ( Necesita RAM Libre )",                                 // 14 BannerScreen
+    "Primos - Cálculo De Números Primos",                                                  // 15 Primos
+    "Cifras - Juego De Cifras Que Se Resuelve Solo En Bucle",                              // 16 Cifras
+    "Hanoi - Torres De Hanoi Resolviéndose Solas",                                         // 17 Hanoi
+    "Tetris - Tetris Jugado Por La CPU",                                                   // 18 Tetris
+    "Ajedrez - Partida De Ajedrez Entre Dos CPU",                                          // 19 Ajedrez
+    "Galaxian - Galaxian Jugado Por La CPU",                                               // 20 Galaxian
+    "Nemesis - Matamarcianos Estilo Gradius",                                              // 21 Nemesis
+    "Asteroides - Asteroides Jugado Por La CPU",                                           // 22 Asteroides
+    "Pong - Pong Con Hashrate Y Hora",                                                     // 23 Pong
+    "Krakout - Rompeladrillos Estilo Arkanoid",                                            // 24 Krakout
+    "Snake - Snake Jugado Por La CPU",                                                     // 25 Snake
+    "Flappy Hash - Flappy Bird Con Tu Hashrate",                                           // 26 FlappyHash
+    "Doom - Demo 3D Estilo Doom",                                                          // 27 Doom
+    "Life - Juego De La Vida De Conway",                                                   // 28 Life
+    "Fractales - Mandelbrot, Julia, Burning Ship, Tricorn Y Newton",                       // 29 Fractal
+    "Fractal 3D - Fractales En 3D",                                                        // 30 Fractal3D
+    "Atractores - Atractores Extraños",                                                    // 31 Atractores
+    "Galaxias - Simulación De Galaxias",                                                   // 32 Galaxias
+    "Lluvia - Efecto De Lluvia Animada",                                                   // 33 Rain
+    "Acuario - Peces, Cangrejo Y Algas",                                                   // 34 Acuario
+    "Demoscene - Efectos Calculados Pixel A Pixel",                                        // 35 Demo
+    "Dado Y Moneda - El Dado Y La Moneda De La Suerte",                                    // 36 monedaYdado
+    "Notas - Bloc De Notas Con Teclado Táctil",                                            // 37 Notas
+    "Calculadora - Calculadora Táctil",                                                    // 38 Calc
+    "Simon - Juego De Memoria Simon",                                                      // 39 Simon
+    "Conecta 4 - El 4 En Raya Contra La CPU",                                              // 40 Conecta4
+    "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 41 m8axScreen3
+    "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal"};                            // 42 m8axScreen4
+#define WEB_NPANT ((int)(sizeof(WEB_PANT) / sizeof(WEB_PANT[0])))
+
+static void webBarra()
+{
+  char l[220];
+  int act = currentDisplayDriver->current_cyclic_screen;
+  int n = currentDisplayDriver->num_cyclic_screens;
+  webEnv("<div class=m><select onchange='ps(this)'>");
+  for (int i = 0; i < n; i++)
+  {
+    if (i < WEB_NPANT)
+      snprintf(l, sizeof(l), "<option value=%d%s>%02d - %s</option>", i, i == act ? " selected" : "", i + 1, WEB_PANT[i]);
+    else
+      snprintf(l, sizeof(l), "<option value=%d%s>%02d - Pantalla %d</option>", i, i == act ? " selected" : "", i + 1, i + 1);
+    webEnv(l);
+  }
+  snprintf(l, sizeof(l), "</select><span class=b id=lz onclick='return lz()'>%s</span></div>",
+           ledcRead(0) > 0 ? "Apagar Pantalla" : "Encender Pantalla");
+  webEnv(l);
+}
+
+static void webPantalla()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  int n = web.arg("n").toInt();
+  if (!web.hasArg("n") || n < 0 || n >= currentDisplayDriver->num_cyclic_screens)
+    return web.send(400, "text/plain; charset=utf-8", "Pantalla No Valida");
+  autoPantallas = false;
+  bloqueAvisoActivo = false;
+  currentDisplayDriver->current_cyclic_screen = n;
+  web.send(200, "text/plain; charset=utf-8", "OK");
+}
+
+static void webPantallaLuz()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  esp32_2432S028R_AlternateScreenState();
+  web.send(200, "text/plain; charset=utf-8", ledcRead(0) > 0 ? "ON" : "OFF");
+}
+
+static void webNoEncontrado()
+{
+  web.send(404, "text/plain; charset=utf-8", "M8AX - Esta Dirección No Existe: " + web.uri());
+}
 
 static void webSdCierra()
 {
@@ -2917,7 +3021,15 @@ static void webListar()
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
   if (!sdMonta())
-    return web.send(200, "text/plain; charset=utf-8", "No Hay MicroSD");
+  {
+    web.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    web.send(200, "text/html; charset=utf-8", "");
+    web.sendContent(WEB_CSS, sizeof(WEB_CSS) - 1);
+    webBarra();
+    webEnv("<div class=m><span class=b style='float:right;margin:0;background:#d32f2f;color:#fff' onclick='return rm()'>Reiniciar Minero</span><b>No Hay MicroSD</b></div></main>");
+    web.sendContent("");
+    return;
+  }
   char dir[128] = "/";
   if (web.hasArg("d"))
     strlcpy(dir, web.arg("d").c_str(), sizeof(dir));
@@ -2963,6 +3075,7 @@ static void webListar()
     p = e ? e + 1 : p + ln;
   }
   webEnv("</div>");
+  webBarra();
   webUrl(enc, sizeof(enc), dir);
   snprintf(l, sizeof(l), "<div class=m data-d='%s'>", enc);
   webEnv(l);
@@ -3104,6 +3217,9 @@ void webAtender()
     web.on("/x", HTTP_POST, webBorrar);
     web.on("/u", HTTP_POST, webSubidaFin, webSubida);
     web.on("/r", HTTP_POST, webReinicia);
+    web.on("/s", HTTP_POST, webPantalla);
+    web.on("/l", HTTP_POST, webPantallaLuz);
+    web.onNotFound(webNoEncontrado);
     web.begin();
     iniciado = true;
     Serial.printf("\nM8AX - Servidor Web De La SD En http://%s\n", WiFi.localIP().toString().c_str());
@@ -10650,21 +10766,31 @@ static void cifDrawTop(const char *hora, const char *hash)
 }
 
 // Pie: aciertos / fallos y porcentaje
+static bool cifFootChico = false;
+
 static void cifDrawFoot()
 {
-  char izq[28], der[16];
+  char izq[40], der[16];
   int tot = cf.ac + cf.fa;
   float pct = tot > 0 ? (cf.ac * 100.0f) / tot : 0.0f;
   snprintf(izq, sizeof(izq), "AC %d FA %d", cf.ac, cf.fa);
   snprintf(der, sizeof(der), "%.1f%%", pct);
+
+  bool chico = strlen(izq) > 20; // tamano 2 solo cabe hasta 20 caracteres
   tft.setFreeFont(NULL);
   tft.setTextFont(1);
-  tft.setTextSize(2);
+  if (chico != cifFootChico)
+  {
+    cifFootChico = chico;
+    tft.fillRect(0, 152, 244, 18, TFT_BLACK); // borra los restos del otro tamano
+  }
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.setTextPadding(200);
+  tft.setTextPadding(240);
   tft.setTextDatum(TL_DATUM);
-  tft.drawString(izq, 4, 153);
-  tft.setTextPadding(100);
+  tft.setTextSize(chico ? 1 : 2);
+  tft.drawString(izq, 4, chico ? 157 : 153);
+  tft.setTextSize(2);
+  tft.setTextPadding(72);
   tft.setTextDatum(TR_DATUM);
   tft.drawString(der, 316, 153);
   tft.setTextPadding(0);
@@ -24032,6 +24158,705 @@ void esp32_2432S028R_SimonScreen(unsigned long mElapsed)
   }
 }
 
+/****************************************************************************************************************
+ *
+ *   Escrito por: M8AX
+ *
+ *   Descripción: BLOC DE NOTAS M8AX - Pantalla táctil para ESP32_2432S028R ( vale para la versión normal y la -pa )
+ *   --------------------------------------------------------------------------------------------------------------
+ *
+ *   Un bloc de notas con teclado táctil siempre visible. La nota ( hasta NTA_MAX caracteres ) se guarda en la
+ *   memoria interna ( NVS, con Preferences ) y sigue ahí aunque se reinicie el minero.
+ *
+ *   Teclado: números, letras ( MAY = mayúsculas ), SIM = símbolos, cursores ◄ ► ▲ ▼, ESPACIO, ENTER y DEL.
+ *   DEL y los cursores se repiten si los mantienes pulsados. Tocando en el texto, el cursor salta ahí.
+ *   No hay ñ ni acentos ( la fuente de la pantalla no los tiene ).
+ *
+ *   Arriba: [<] pantalla anterior, [>] siguiente, [BORRAR] ( hay que pulsarlo 2 veces en 3 s ), el contador
+ *   y el estado ( GUARDADO / SIN GUARDAR / ERROR NVS ) y [LUZ] que apaga y enciende la pantalla.
+ *
+ *   Se graba 3 s después de dejar de escribir y al salir de la pantalla.
+ *
+ *   Memoria: nada de heap. Estado estático de unos 3 KB.
+ *
+ *   Para activarla:
+ *     1) Pegar este bloque justo antes del array esp32_2432S028RCyclicScreens[].
+ *     2) Meter esp32_2432S028R_NotasScreen en ese array ( por ejemplo justo antes de la calculadora ).
+ *     3) SOLO en el fichero -pa: poner  #define NOTAS_PA  justo antes de este bloque.
+ *
+ ****************************************************************************************************************/
+
+#include <Preferences.h>
+
+#define NTA_MAX 1000
+#define NTA_COLS 52 // 52 columnas x 6 px = 312
+#define NTA_ROWS 8  // 8 filas x 9 px = 72
+#define NTA_TX 4
+#define NTA_TY 25
+#define NTA_LH 9
+#define NTA_KY 100 // donde empieza el teclado
+#define NTA_KH 28
+#define NTA_SLICE_MS 5000
+
+#define NTA_C_TEC 0x31A6
+#define NTA_C_NUM 0x2965
+#define NTA_C_FN 0x0416
+#define NTA_C_DEL 0xB000
+#define NTA_C_ENT 0x07E0
+#define NOTAS_PA
+
+enum
+{
+  NTA_MAY = 256,
+  NTA_SIM,
+  NTA_IZQ,
+  NTA_DER,
+  NTA_ARR,
+  NTA_ABA
+};
+
+struct NtaEstado
+{
+  bool init, mayus, sim, dirty, cursor;
+  uint8_t estado; // 0 guardado, 1 sin guardar, 2 error
+  uint8_t ultEstado;
+  int len, pos, top, ultLen;
+  unsigned long tCambio;
+  char txt[NTA_MAX + 1];
+};
+static NtaEstado nta;
+static uint16_t ntaIni[NTA_MAX + 2]; // donde empieza cada línea visual
+static int ntaN = 1;
+static unsigned long ntaBorraT = 0;
+static unsigned long ntaCurT = 0;
+
+static const char NTA_L0[4][11] = {"1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm,.\b"};
+static const char NTA_L1[4][11] = {"1234567890", "!\"#$%&/()=", "?'+-*:;_@~", "<>[]{}\\^|\b"};
+
+struct NtaTec
+{
+  int16_t x, w, code;
+};
+static const NtaTec NTA_B[8] = {{0, 32, NTA_MAY}, {32, 32, NTA_SIM}, {64, 28, NTA_IZQ}, {92, 28, NTA_DER}, {120, 28, NTA_ARR}, {148, 28, NTA_ABA}, {176, 96, 32}, {272, 48, 10}};
+
+static bool ntaTouch(int16_t &x, int16_t &y)
+{
+#ifdef NOTAS_PA
+  return touch.getXY(x, y);
+#else
+  return toqueXY(x, y);
+#endif
+}
+
+// ---------------------------------------------------------------- memoria interna
+static bool ntaGuarda()
+{
+  Preferences p;
+  if (!p.begin("m8axnota", false))
+  {
+    nta.estado = 2;
+    Serial.println("M8AX - Notas: Error Al Abrir La Memoria Interna");
+    return false;
+  }
+  size_t n = p.putString("t", nta.txt);
+  p.putUShort("p", (uint16_t)nta.pos);
+  p.end();
+  if (nta.len > 0 && n == 0)
+  {
+    nta.estado = 2;
+    Serial.println("M8AX - Notas: Error Al Guardar");
+    return false;
+  }
+  nta.estado = 0;
+  nta.dirty = false;
+  Serial.printf("M8AX - Notas: Guardadas ( %d Caracteres )\n", nta.len);
+  return true;
+}
+
+static void ntaCarga()
+{
+  Preferences p;
+  nta.txt[0] = 0;
+  nta.len = nta.pos = nta.top = 0;
+  if (!p.begin("m8axnota", false))
+  {
+    nta.estado = 2;
+    return;
+  }
+  String s = p.getString("t", "");
+  int pp = p.getUShort("p", 0);
+  p.end();
+  strlcpy(nta.txt, s.c_str(), NTA_MAX + 1);
+  nta.len = strlen(nta.txt);
+  nta.pos = pp > nta.len ? nta.len : pp;
+  nta.estado = 0;
+  nta.dirty = false;
+}
+
+// ---------------------------------------------------------------- líneas y cursor
+static void ntaLineas()
+{
+  ntaN = 1;
+  ntaIni[0] = 0;
+  int col = 0;
+  for (int i = 0; i < nta.len; i++)
+  {
+    if (nta.txt[i] == '\n')
+    {
+      ntaIni[ntaN++] = i + 1;
+      col = 0;
+    }
+    else if (++col >= NTA_COLS)
+    {
+      ntaIni[ntaN++] = i + 1;
+      col = 0;
+    }
+  }
+}
+
+static void ntaPosAFila(int pos, int &f, int &c)
+{
+  f = 0;
+  for (int k = ntaN - 1; k >= 0; k--)
+    if (ntaIni[k] <= pos)
+    {
+      f = k;
+      break;
+    }
+  c = pos - ntaIni[f];
+}
+
+static int ntaLongLinea(int k)
+{
+  int j = ntaIni[k], m = 0;
+  while (j < nta.len && nta.txt[j] != '\n' && m < NTA_COLS)
+  {
+    j++;
+    m++;
+  }
+  return m;
+}
+
+static void ntaAjustaTop()
+{
+  ntaLineas();
+  int f, c;
+  ntaPosAFila(nta.pos, f, c);
+  if (f < nta.top)
+    nta.top = f;
+  else if (f >= nta.top + NTA_ROWS)
+    nta.top = f - NTA_ROWS + 1;
+  if (nta.top < 0)
+    nta.top = 0;
+}
+
+static void ntaCursor(bool on)
+{
+  int f, c;
+  ntaPosAFila(nta.pos, f, c);
+  int r = f - nta.top;
+  if (r < 0 || r >= NTA_ROWS)
+    return;
+  if (c >= NTA_COLS)
+    c = NTA_COLS - 1;
+  char cc = ' ';
+  if (nta.pos < nta.len && nta.txt[nta.pos] != '\n')
+    cc = nta.txt[nta.pos];
+  tft.drawChar(NTA_TX + c * 6, NTA_TY + r * NTA_LH, cc, on ? TFT_BLACK : TFT_WHITE, on ? TFT_WHITE : TFT_BLACK, 1);
+}
+
+static void ntaPintaTexto()
+{
+  ntaAjustaTop();
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextPadding(NTA_COLS * 6);
+  char b[NTA_COLS + 1];
+  for (int r = 0; r < NTA_ROWS; r++)
+  {
+    int k = nta.top + r, m = 0;
+    if (k < ntaN)
+      for (int j = ntaIni[k]; j < nta.len && m < NTA_COLS && nta.txt[j] != '\n'; j++)
+        b[m++] = nta.txt[j];
+    b[m] = 0;
+    tft.drawString(b, NTA_TX, NTA_TY + r * NTA_LH);
+  }
+  tft.setTextPadding(0);
+  // barrita de scroll
+  tft.fillRect(316, 24, 3, 74, TFT_BLACK);
+  if (ntaN > NTA_ROWS)
+  {
+    int h = 74 * NTA_ROWS / ntaN;
+    if (h < 6)
+      h = 6;
+    int y = 24 + (74 - h) * nta.top / (ntaN - NTA_ROWS);
+    tft.fillRect(316, y, 3, h, TFT_DARKGREY);
+  }
+  nta.cursor = true;
+  ntaCurT = millis();
+  ntaCursor(true);
+}
+
+// ---------------------------------------------------------------- teclado
+static int ntaCodigoDe(int r, int i)
+{
+  if (r < 4)
+  {
+    const char (*L)[11] = nta.sim ? NTA_L1 : NTA_L0;
+    char cc = L[r][i];
+    if (!nta.sim && nta.mayus && cc >= 'a' && cc <= 'z')
+      cc -= 32;
+    return cc;
+  }
+  return NTA_B[i].code;
+}
+
+static bool ntaLocaliza(int x, int y, int &r, int &i)
+{
+  if (y < NTA_KY || y >= NTA_KY + 5 * NTA_KH)
+    return false;
+  r = (y - NTA_KY) / NTA_KH;
+  if (r < 4)
+  {
+    i = x / 32;
+    if (i > 9)
+      i = 9;
+    if (i < 0)
+      i = 0;
+    return true;
+  }
+  for (i = 0; i < 8; i++)
+    if (x >= NTA_B[i].x && x < NTA_B[i].x + NTA_B[i].w)
+      return true;
+  i = 7;
+  return true;
+}
+
+static void ntaDibujaTecla(int r, int i, bool pulsada)
+{
+  int code = ntaCodigoDe(r, i);
+  int x, w;
+  if (r < 4)
+  {
+    x = i * 32;
+    w = 32;
+  }
+  else
+  {
+    x = NTA_B[i].x;
+    w = NTA_B[i].w;
+  }
+  int y = NTA_KY + r * NTA_KH;
+  uint16_t bg = NTA_C_TEC, fg = TFT_WHITE;
+  if (r == 0)
+    bg = NTA_C_NUM;
+  if (code == 8)
+    bg = NTA_C_DEL;
+  else if (r == 4)
+  {
+    if (code == NTA_MAY)
+    {
+      bg = nta.mayus ? TFT_YELLOW : NTA_C_FN;
+      fg = nta.mayus ? TFT_BLACK : TFT_WHITE;
+    }
+    else if (code == NTA_SIM)
+    {
+      bg = nta.sim ? TFT_ORANGE : NTA_C_FN;
+      fg = nta.sim ? TFT_BLACK : TFT_WHITE;
+    }
+    else if (code == 10)
+    {
+      bg = NTA_C_ENT;
+      fg = TFT_BLACK;
+    }
+    else if (code != 32)
+      bg = NTA_C_FN;
+  }
+  if (pulsada)
+  {
+    bg = TFT_WHITE;
+    fg = TFT_BLACK;
+  }
+  tft.fillRect(x, y, w, NTA_KH, TFT_BLACK);
+  tft.fillRoundRect(x + 1, y + 1, w - 2, NTA_KH - 2, 5, bg);
+  int cx = x + w / 2, cy = y + NTA_KH / 2;
+  if (code >= NTA_IZQ && code <= NTA_ABA)
+  {
+    if (code == NTA_IZQ)
+      tft.fillTriangle(cx + 6, cy - 7, cx + 6, cy + 7, cx - 6, cy, fg);
+    else if (code == NTA_DER)
+      tft.fillTriangle(cx - 6, cy - 7, cx - 6, cy + 7, cx + 6, cy, fg);
+    else if (code == NTA_ARR)
+      tft.fillTriangle(cx - 7, cy + 5, cx + 7, cy + 5, cx, cy - 6, fg);
+    else
+      tft.fillTriangle(cx - 7, cy - 5, cx + 7, cy - 5, cx, cy + 6, fg);
+    return;
+  }
+  char b[10];
+  uint8_t tam = 1;
+  if (code == 8)
+    strcpy(b, "DEL");
+  else if (code == NTA_MAY)
+    strcpy(b, "MAY");
+  else if (code == NTA_SIM)
+    strcpy(b, nta.sim ? "abc" : "SIM");
+  else if (code == 10)
+    strcpy(b, "ENT");
+  else if (code == 32)
+    strcpy(b, "ESPACIO");
+  else
+  {
+    b[0] = (char)code;
+    b[1] = 0;
+    tam = 2;
+  }
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextPadding(0);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextSize(tam);
+  tft.setTextColor(fg, bg);
+  tft.drawString(b, cx, cy);
+  tft.setTextDatum(TL_DATUM);
+}
+
+static void ntaPintaTeclado()
+{
+  for (int r = 0; r < 4; r++)
+    for (int i = 0; i < 10; i++)
+      ntaDibujaTecla(r, i, false);
+  for (int i = 0; i < 8; i++)
+    ntaDibujaTecla(4, i, false);
+}
+
+// ---------------------------------------------------------------- cabecera
+static void ntaBtnBorrar(bool seguro)
+{
+  tft.fillRoundRect(98, 1, 70, 18, 4, seguro ? TFT_RED : NTA_C_DEL);
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextPadding(0);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_WHITE, seguro ? TFT_RED : NTA_C_DEL);
+  tft.drawString(seguro ? "SEGURO?" : "BORRAR", 133, 10);
+  tft.setTextDatum(TL_DATUM);
+}
+
+static void ntaEstado(bool forzar)
+{
+  if (!forzar && nta.ultLen == nta.len && nta.ultEstado == nta.estado)
+    return;
+  nta.ultLen = nta.len;
+  nta.ultEstado = nta.estado;
+  char b[16];
+  snprintf(b, sizeof(b), "%d/%d", nta.len, NTA_MAX);
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(1);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextPadding(76);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString(b, 172, 2);
+  const char *s = nta.estado == 0 ? "GUARDADO" : (nta.estado == 1 ? "SIN GUARDAR" : "ERROR NVS");
+  uint16_t c = nta.estado == 0 ? TFT_GREEN : (nta.estado == 1 ? TFT_ORANGE : TFT_RED);
+  tft.setTextColor(c, TFT_BLACK);
+  tft.drawString(s, 172, 12);
+  tft.setTextPadding(0);
+}
+
+static void ntaPintaTodo()
+{
+  tft.fillRect(0, 0, 320, 240, TFT_BLACK);
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextPadding(0);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextSize(2);
+  tft.fillRoundRect(2, 1, 44, 18, 4, NTA_C_FN);
+  tft.setTextColor(TFT_WHITE, NTA_C_FN);
+  tft.drawString("<", 24, 10);
+  tft.fillRoundRect(50, 1, 44, 18, 4, NTA_C_FN);
+  tft.drawString(">", 72, 10);
+  tft.fillRoundRect(256, 1, 62, 18, 4, 0x4208);
+  tft.setTextColor(TFT_WHITE, 0x4208);
+  tft.drawString("LUZ", 287, 10);
+  tft.setTextDatum(TL_DATUM);
+  ntaBtnBorrar(false);
+  ntaEstado(true);
+  tft.drawRect(0, 22, 320, 78, TFT_DARKCYAN);
+  ntaPintaTexto();
+  ntaPintaTeclado();
+}
+
+// ---------------------------------------------------------------- edición
+// Devuelve: 0 texto cambiado, 1 lleno, 2 cambió el teclado, 3 solo se movió el cursor
+static int ntaPulsa(int code)
+{
+  switch (code)
+  {
+  case NTA_MAY:
+    nta.mayus = !nta.mayus;
+    return 2;
+  case NTA_SIM:
+    nta.sim = !nta.sim;
+    return 2;
+  case NTA_IZQ:
+    if (nta.pos > 0)
+      nta.pos--;
+    return 3;
+  case NTA_DER:
+    if (nta.pos < nta.len)
+      nta.pos++;
+    return 3;
+  case NTA_ARR:
+  case NTA_ABA:
+  {
+    ntaLineas();
+    int f, c;
+    ntaPosAFila(nta.pos, f, c);
+    int nf = (code == NTA_ARR) ? f - 1 : f + 1;
+    if (nf >= 0 && nf < ntaN)
+    {
+      int ll = ntaLongLinea(nf);
+      nta.pos = ntaIni[nf] + (c < ll ? c : ll);
+    }
+    return 3;
+  }
+  case 8:
+    if (nta.pos > 0)
+    {
+      memmove(nta.txt + nta.pos - 1, nta.txt + nta.pos, nta.len - nta.pos + 1);
+      nta.len--;
+      nta.pos--;
+    }
+    return 0;
+  default:
+    if (nta.len >= NTA_MAX)
+      return 1;
+    memmove(nta.txt + nta.pos + 1, nta.txt + nta.pos, nta.len - nta.pos + 1);
+    nta.txt[nta.pos] = (char)code;
+    nta.len++;
+    nta.pos++;
+    return 0;
+  }
+}
+
+static void ntaTecla(int r, int i, unsigned long now)
+{
+  int code = ntaCodigoDe(r, i);
+  ntaDibujaTecla(r, i, true);
+  int res = ntaPulsa(code);
+  if (res == 1)
+    ledFlash(true, false, false, 120); // lleno
+  else
+    ledFlash(true, false, false, LED_FLASH_MS);
+  if (res == 2)
+    ntaPintaTeclado();
+  else
+    ntaDibujaTecla(r, i, false);
+  if (res == 0 || res == 3)
+    ntaPintaTexto();
+  if (res == 0)
+  {
+    nta.dirty = true;
+    nta.estado = 1;
+    nta.tCambio = now;
+  }
+}
+
+void esp32_2432S028R_NotasScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed);
+  Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
+                mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
+
+  bool redraw = hasChangedScreen;
+  if (!nta.init)
+  {
+    memset(&nta, 0, sizeof(nta));
+    nta.init = true;
+    ntaCarga();
+    redraw = true;
+  }
+  hasChangedScreen = false;
+  const int miPantalla = currentDisplayDriver->current_cyclic_screen;
+  if (redraw)
+    ntaPintaTodo();
+
+  int16_t t_x, t_y;
+  bool wasDown = ntaTouch(t_x, t_y); // si venimos de un toque, no cuenta
+  bool salir = false;
+  unsigned long start = millis();
+  unsigned long lastTouchChk = 0;
+  unsigned long ultimoToque = 0;
+  unsigned long heldDesde = 0, ultRep = 0;
+  int held = -1;
+  pongLeds(false);
+
+  while (!salir)
+  {
+    unsigned long now = millis();
+
+    // fin de la tanda, pero sin cortar mientras se escribe ( con tope de 4 tandas )
+    bool ocupado = wasDown || (now - ultimoToque < 1500);
+    if (now - start >= NTA_SLICE_MS && (!ocupado || now - start >= 4 * NTA_SLICE_MS))
+      break;
+
+    // ---- Táctil ----
+    if (now - lastTouchChk >= 15)
+    {
+      lastTouchChk = now;
+      bool down = ntaTouch(t_x, t_y);
+      if (down)
+      {
+        ultimoToque = now;
+        int r = 0, i = 0;
+        bool sobre = ntaLocaliza(t_x, t_y, r, i);
+        int id = sobre ? r * 16 + i : -1;
+        if (!wasDown)
+        {
+          previousTouchMillis = now;
+#ifdef NOTAS_PA
+          autoPantallas = false;
+          bloqueAvisoActivo = false;
+#endif
+          held = id;
+          heldDesde = now;
+          ultRep = now;
+          if (t_y < 21)
+          {
+            if (t_x < 48)
+            {
+              currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->current_cyclic_screen - 1;
+              if (currentDisplayDriver->current_cyclic_screen < 0)
+                currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->num_cyclic_screens - 1;
+              salir = true;
+            }
+            else if (t_x < 96)
+            {
+              currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+              salir = true;
+            }
+            else if (t_x >= 98 && t_x < 170)
+            {
+              if (ntaBorraT && now - ntaBorraT < 3000)
+              {
+                nta.txt[0] = 0;
+                nta.len = nta.pos = nta.top = 0;
+                nta.dirty = true;
+                nta.estado = 1;
+                nta.tCambio = now;
+                ntaBorraT = 0;
+                ntaBtnBorrar(false);
+                ntaPintaTexto();
+              }
+              else
+              {
+                ntaBorraT = now;
+                ntaBtnBorrar(true);
+              }
+            }
+            else if (t_x >= 250)
+            {
+              esp32_2432S028R_AlternateScreenState();
+            }
+          }
+          else if (t_y < NTA_KY)
+          {
+            // tocar en el texto: el cursor salta ahí
+            if (t_y >= 24 && t_y < NTA_TY + NTA_ROWS * NTA_LH)
+            {
+              ntaLineas();
+              int fila = nta.top + (t_y - NTA_TY) / NTA_LH;
+              if (fila < 0)
+                fila = 0;
+              if (fila >= ntaN)
+                fila = ntaN - 1;
+              int col = (t_x - NTA_TX) / 6;
+              if (col < 0)
+                col = 0;
+              int ll = ntaLongLinea(fila);
+              nta.pos = ntaIni[fila] + (col < ll ? col : ll);
+              ntaPintaTexto();
+            }
+          }
+          else if (sobre)
+          {
+            ntaTecla(r, i, now);
+          }
+        }
+        else if (sobre && id == held && now - heldDesde > 450 && now - ultRep > 80)
+        {
+          int code = ntaCodigoDe(r, i);
+          if (code == 8 || (code >= NTA_IZQ && code <= NTA_ABA))
+          {
+            ultRep = now;
+            ntaTecla(r, i, now);
+          }
+        }
+      }
+      else
+        held = -1;
+      wasDown = down;
+    }
+
+#ifdef NOTAS_PA
+    if (!salir && autoPantallas && millis() - lastAutoChange >= 60000UL)
+    {
+      currentDisplayDriver->current_cyclic_screen =
+          (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+      lastAutoChange = millis();
+      break;
+    }
+#endif
+
+    // ---- Se acaba el aviso de BORRAR ----
+    if (ntaBorraT && now - ntaBorraT >= 3000)
+    {
+      ntaBorraT = 0;
+      ntaBtnBorrar(false);
+    }
+
+    // ---- Cursor parpadeando ----
+    if (now - ntaCurT >= 500)
+    {
+      ntaCurT = now;
+      nta.cursor = !nta.cursor;
+      ntaCursor(nta.cursor);
+    }
+
+    // ---- Guardado 3 s después de dejar de escribir ----
+    if (nta.dirty && now - nta.tCambio > 3000)
+      ntaGuarda();
+
+    ntaEstado(false);
+    webAtender();
+    delay(8);
+  }
+
+  if (nta.dirty)
+    ntaGuarda();
+  ntaEstado(false);
+
+  pongLeds(false);
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+  previousTouchMillis = millis(); // que DoLedStuff no se coma un toque justo entre tandas
+  (void)miPantalla;
+
+  cuentita++;
+  if (cuentita == 15)
+  {
+    ajustarZonaHoraria();
+    obtenerLocYTemp();
+    obtenerVariacionesBTC(variacion1dia, variacion1semana);
+  }
+}
+
 void analiCadaSegundo(unsigned long frame)
 {
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
@@ -24423,7 +25248,7 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
   }
 }
 
-CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4};
+CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4};
 
 DisplayDriver esp32_2432S028RDriver = {
     esp32_2432S028R_Init,

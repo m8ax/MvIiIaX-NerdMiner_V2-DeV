@@ -1,0 +1,16 @@
+{
+  "name": "M8AX - NmAxE GammA FirmWare - ((( VERSION DE NMAXE GAMMA MAS DIVERTIDA ))) - M8AX Firmware UPDATE",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        { "path": "M8AX-NMAXE-GAMMA/bootloader.bin", "offset": 0 },
+        { "path": "M8AX-NMAXE-GAMMA/partition-table.bin", "offset": 32768 },
+        { "path": "M8AX-NMAXE-GAMMA/firmware.bin", "offset": 65536 },
+        { "path": "M8AX-NMAXE-GAMMA/spiffs.bin", "offset": 4259840 },
+        { "path": "M8AX-NMAXE-GAMMA/ota_data_initial.bin", "offset": 16318464 }
+      ]
+    }
+  ]
+}

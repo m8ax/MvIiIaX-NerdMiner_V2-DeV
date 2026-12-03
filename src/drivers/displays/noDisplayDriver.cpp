@@ -71,7 +71,7 @@
  *   5 - "Forma De Almacenar Valor Que No Depende De Gobiernos Ni Instituciones." – Barry Silbert, CEO De Digital Currency Group.
  *
  *
- *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2485 Líneas De Código En 11h --- ///\\\
+ *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2490 Líneas De Código En 11h --- ///\\\
  *
  *                                                     .M8AX Corp. - ¡A Minar!
  *
@@ -761,8 +761,15 @@ float getPrecioBTC()
   {
     http.end();
   }
-  Serial.println("M8AX - Obtenido Precio De BTC...");
-  return btcPrice;
+  static float ultimoBueno = 0.0;
+  if (btcPrice > 0)
+  {
+    ultimoBueno = btcPrice;
+    Serial.println("M8AX - Obtenido Precio De BTC...");
+  }
+  else
+    Serial.println("M8AX - Fallo Al Obtener El Precio De BTC, Se Mantiene El Último...");
+  return ultimoBueno;
 }
 
 const char *evaluarRSSI(const String &rssiStr)
@@ -1932,6 +1939,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     zonilla = Settings.Timezone;
     BOT_TOKEN = Settings.botTelegram;
     CHAT_ID = Settings.ChanelIDTelegram;
+    enviados = data.completedShares;
   }
   cambioDeDia = (cambioDeDia == 0 && cuenta == 7) ? dia : cambioDeDia;
   if (cuenta > 25)
@@ -2424,14 +2432,11 @@ void noDisplay_SetupScreen(void)
     for (int i = 1; i <= 30; i++)
     {
       digitalWrite(m8ax, HIGH);
-      vTaskDelay(pdMS_TO_TICKS((esp_random() % 50) + 1));
-      digitalWrite(m8ax, LOW);
-      vTaskDelay(pdMS_TO_TICKS((esp_random() % 200) + 1));
-      totalparpadeosled++;
+      vTaskDelay(pdMS_TO_TICKS((esp_random() % 50) + 1)), digitalWrite(m8ax, LOW);
+      vTaskDelay(pdMS_TO_TICKS((esp_random() % 200) + 1)), totalparpadeosled++;
     }
   }
-  digitalWrite(m8ax, HIGH);
-  totalparpadeosled++;
+  digitalWrite(m8ax, HIGH), totalparpadeosled++;
 }
 
 void noDisplay_DoLedStuff(unsigned long frame)
