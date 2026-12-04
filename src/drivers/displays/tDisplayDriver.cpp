@@ -47,7 +47,7 @@
  *
  *                              PARA MÁS INFORMACIÓN LEER PDF
  *
- *                     Tmp. De Programación 30H - 13090 Líneas De Código
+ *                     Tmp. De Programación 30H - 13135 Líneas De Código
  *                     -------------------------------------------------
  *
  ********************************************************************************************/
@@ -321,16 +321,43 @@ String getPublicIP()
   HTTPClient http;
   String publicIP = "";
 
-  http.begin("http://api.ipify.org"); // Servicio que devuelve la IP pública
-  int httpCode = http.GET();
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
+  http.begin("http://api.ipify.org");
 
-  if (httpCode == HTTP_CODE_OK)
+  if (http.GET() == HTTP_CODE_OK)
   {
-    publicIP = http.getString(); // Obtener la respuesta del servidor
+    publicIP = http.getString();
+    publicIP.trim();
+    if (publicIP.length() < 7 || publicIP.length() > 15 || publicIP.indexOf('.') < 0)
+      publicIP = ""; // no parece una IP, la descarto
   }
 
   http.end();
   return publicIP;
+}
+
+#define PUBLIC_IP_INTERVAL_MS 300000UL // 5 minutos
+
+String cachedPublicIP = "";
+unsigned long lastPublicIPCheck = 0;
+
+String getPublicIPCached()
+{
+  unsigned long now = millis();
+
+  // Consulta si: nunca se ha obtenido, o han pasado 5 min
+  if (cachedPublicIP.length() == 0 || (now - lastPublicIPCheck >= PUBLIC_IP_INTERVAL_MS))
+  {
+    String ip = getPublicIP();
+    if (ip.length() > 0)
+    {
+      cachedPublicIP = ip;
+      lastPublicIPCheck = now;
+    }
+    // Si falla, no actualizo lastPublicIPCheck y reintenta en el siguiente refresco
+  }
+  return cachedPublicIP;
 }
 
 /**
@@ -1088,11 +1115,11 @@ const char *factorize(uint32_t number)
     }
     if (exponents[i] == 1)
     {
-      sprintf(buffer, "%u", factors[i]);
+      snprintf(buffer, sizeof(buffer), "%u", factors[i]);
     }
     else
     {
-      sprintf(buffer, "%ue%u", factors[i], exponents[i]); // Formato "2e3"
+      snprintf(buffer, sizeof(buffer), "%ue%u", factors[i], exponents[i]);
     }
     strcat(result, buffer);
   }
@@ -1262,17 +1289,17 @@ bool recopilaTelegram()
 
   // Formatear la hora en "00:00:00 - UTC+/-X"
   char horaFormateada[23];
-  sprintf(horaFormateada, "%02d:%02d:%02d - UTC %s%d", horita, minutitos, segundos, (zonilla >= 0 ? "+" : ""), zonilla);
+  snprintf(horaFormateada, sizeof(horaFormateada), "%02d:%02d:%02d - UTC %s%d", horita, minutitos, segundos, (zonilla >= 0 ? "+" : ""), zonilla);
 
   // Formatear la fecha en "dia/mes/año"
   char fechaFormateada[11];
-  sprintf(fechaFormateada, "%02d/%02d/%04d", dia, mes, anio);
+  snprintf(fechaFormateada, sizeof(fechaFormateada), "%02d/%02d/%04d", dia, mes, anio);
 
   // Extraer los últimos 4 dígitos de la mac
   uint8_t mac[6];
   WiFi.macAddress(mac);
   char u4digits[5];
-  sprintf(u4digits, "%02X%02X", mac[4], mac[5]);
+  snprintf(u4digits, sizeof(u4digits), "%02X%02X", mac[4], mac[5]);
 
   std::string quediase = obtenerDiaSemana(std::string(fechaFormateada));
   String telrb = monedilla.remainingBlocks;
@@ -1350,6 +1377,7 @@ void datosPantallaTextoPlano()
   cadenaEnvio2.reserve(5000);
   cadenaEnvio2 = "";
   cadenaEnvio2 += relojete.currentDate + " - " + relojete.currentTime + " - UTC " + ((zonilla >= 0) ? "+" : "") + String(zonilla);
+  cadenaEnvio2 += ". F.C.FW - " + String(__DATE__) + " A Las " + String(__TIME__) + ", Hace - " + String(convertirTiempo(segundosDesdeCompilacion())).c_str();
   cadenaEnvio2 += ". WiFi RSSI " + String(WiFi.RSSI());
   cadenaEnvio2 += ". Tiempo Minando - " + (mineria.timeMining.substring(0, mineria.timeMining.indexOf(" ")).length() == 1 ? "0" + mineria.timeMining.substring(0, mineria.timeMining.indexOf(" ")) : mineria.timeMining.substring(0, mineria.timeMining.indexOf(" "))) + " Días" + mineria.timeMining.substring(mineria.timeMining.indexOf(" ") + 1);
   cadenaEnvio2 += ". HR Actual - " + mineria.currentHashRate + " KH/s ( MAX - " + String(maxkh) + " | MIN - " + String(minkh) + " )";
@@ -1475,7 +1503,7 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
 
 void drawGrid(void)
 {
-  uint16_t color = color = TFT_WHITE;
+  uint16_t color = TFT_WHITE;
   for (int16_t x = 1; x < GRIDX - 1; x++)
   {
     for (int16_t y = 1; y < GRIDY - 1; y++)
@@ -1809,9 +1837,9 @@ void nevar()
     y[i] = (esp_random() % 170); // Genera un número entre 0 y 169
   }
 
-  unsigned long startTime = millis();
+  unsigned long inicioNieve = millis();
 
-  while (millis() - startTime < 5000)
+  while (millis() - inicioNieve < 5000)
   {
     for (int i = 0; i < NUM_COPOS; i++)
     {
@@ -1863,9 +1891,9 @@ void nevar2()
     y[i] = esp_random() % 170;
   }
 
-  unsigned long startTime = millis();
+  unsigned long inicioNieve = millis();
 
-  while (millis() - startTime < 5000)
+  while (millis() - inicioNieve < 5000)
   {
     for (int i = 0; i < NUM_COPOS; i++)
     {
@@ -1942,9 +1970,9 @@ void nevar3()
     y[i] = esp_random() % 170;
   }
 
-  unsigned long startTime = millis();
+  unsigned long inicioNieve = millis();
 
-  while (millis() - startTime < 2000)
+  while (millis() - inicioNieve < 2000)
   {
     for (int i = 0; i < NUM_COPOS; i++)
     {
@@ -2348,7 +2376,7 @@ void obtenerNoticias()
 
   if (!hayNoticias)
   {
-    Serial.println("M8AX - Ningún Feed Ha Dado Noticias.");
+    Serial.println("M8AX - Ningun Feed Ha Dado Noticias. :(");
     tft.setCursor(1, 26);
     tft.setTextSize(1);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -2497,56 +2525,50 @@ String ABinario(int num)
 String getQuote()
 {
   HTTPClient http;
+  http.setTimeout(3000);
   http.begin(serverName);
   http.addHeader("Content-Type", "application/json");
 
-  String quote = "ERROR AL OBTENER LA CITA... Mi Lema Es - ( ... Por Muchas Vueltas Que Demos, Siempre Tendremos El Culo Atras ... )\n\n- M8AX"; // Valor por defecto en caso de error
+  String quote = "ERROR AL OBTENER LA CITA... Mi Lema Es - ( ... Por Muchas Vueltas Que Demos, Siempre Tendremos El Culo Atras ... )\n\n- M8AX";
 
-  int httpResponseCode = 0;
+  bool ok = false;
   int attempts = 0;
-  const int maxAttempts = 5; // Número máximo de intentos
+  const int maxAttempts = 3;
 
-  while (httpResponseCode != 200 && attempts < maxAttempts)
+  while (!ok && attempts < maxAttempts)
   {
-    // Realizar la solicitud GET
-    httpResponseCode = http.GET();
+    int httpResponseCode = http.GET();
     attempts++;
     taskYIELD();
+
     if (httpResponseCode == 200)
     {
       String payload = http.getString();
-
-      // Parsear el JSON
       DynamicJsonDocument doc(1024);
-      deserializeJson(doc, payload);
+      DeserializationError err = deserializeJson(doc, payload);
       payload = "";
-      payload.reserve(0);
 
-      // Extraer la cita y el autor
-      String quoteText = doc["quote"].as<String>();
-      String author = doc["author"].as<String>();
+      const char *q = doc["quote"] | "";
+      const char *a = doc["author"] | "";
 
-      quote = "\"" + quoteText + "\"\n\n- " + author;
-      Serial.println("M8AX - Frase Número - " + String(numfrases) + " - " + quote + " - " + String(quote.length()) + " Caracteres");
-      quoteText = "";
-      author = "";
-      doc.clear();
-      doc.shrinkToFit();
-      taskYIELD();
-      quoteText.reserve(0);
-      author.reserve(0);
+      if (!err && q[0] != '\0')
+      {
+        quote = "\"" + String(q) + "\"\n\n- " + String(a);
+        Serial.println("M8AX - Frase Número - " + String(numfrases) + " - " + quote + " - " + String(quote.length()) + " Caracteres");
+        ok = true;
+      }
     }
-    else
+
+    if (!ok)
     {
       Serial.println("M8AX - Error Al Recibir La Cita. Reintentando...");
-      delay(1000); // Esperar 1 segundos antes de volver a intentar
+      delay(500);
     }
   }
 
-  if (httpResponseCode != 200)
-  {
+  if (!ok)
     Serial.println("M8AX - Se Alcanzó El Número Máximo De Intentos...");
-  }
+
   http.end();
   return quote;
 }
@@ -2793,7 +2815,7 @@ void dibujarReloj(int horas, int minutos, int segundos, String dia, String mes, 
   {
     mirarTiempo = 1;
     ultIntentoCiudad = millis();
-    std::pair<String, String> resultado = obtenerCiudadYTemperatura(getPublicIP());
+    std::pair<String, String> resultado = obtenerCiudadYTemperatura(getPublicIPCached());
     // Verificar si los valores fueron obtenidos correctamente
     if (resultado.first != "" && resultado.second != "")
     {
@@ -3809,7 +3831,7 @@ void tDisplay_BTCprice(unsigned long mElapsed)
   background.setTextDatum(TL_DATUM);
   background.setTextColor(TFT_BLACK);
   char segundosFormateados[3];
-  sprintf(segundosFormateados, "%02d", segundos);
+  snprintf(segundosFormateados, sizeof(segundosFormateados), "%02d", segundos);
   background.drawString(data.currentTime.c_str() + String(":") + String(segundosFormateados), 177, 3, GFXFF);
   background.drawString(dataa.temp.c_str(), 256, 3, GFXFF);
   render.setFontSize(4);
@@ -3943,9 +3965,34 @@ void tDisplay_m8axScreen1(unsigned long mElapsed)
   background.setTextColor(colors[colorIndex]);
   background.drawString(data.currentTime.c_str(), 0, 33, GFXFF);
   background.setTextSize(2);
-  background.drawString(fechita, 34, 0, GFXFF);
+  // --- Fecha grande ---
+  background.drawString(dataa.currentDate, 34, 0, GFXFF);
+  // --- Luna (a tamaño 2, como siempre) ---
   background.drawString(datoslunarelogrande, 12, 140, GFXFF);
-  background.pushSprite(0, 0);
+  // --- Dia completo, pequeño, sin tildes ---
+  String abrev = String(quediase.c_str());
+  abrev.trim();
+  abrev.toLowerCase();
+  String diaSem;
+  if (abrev.startsWith("lu"))
+    diaSem = "Lunes";
+  else if (abrev.startsWith("ma"))
+    diaSem = "Martes";
+  else if (abrev.startsWith("mi"))
+    diaSem = "Miercoles";
+  else if (abrev.startsWith("ju"))
+    diaSem = "Jueves";
+  else if (abrev.startsWith("vi"))
+    diaSem = "Viernes";
+  else if (abrev.startsWith("s"))
+    diaSem = "Sabado";
+  else if (abrev.startsWith("do"))
+    diaSem = "Domingo";
+  else
+    diaSem = String(quediase.c_str());
+  int xDia = 34 + background.textWidth(dataa.currentDate, GFXFF) + 8;
+  background.setTextSize(1), background.drawString(diaSem, xDia, 13, GFXFF);
+  background.setTextSize(2), background.pushSprite(0, 0);
 }
 
 /*
@@ -4198,7 +4245,7 @@ void tDisplay_m8axScreen4(unsigned long mElapsed)
     tft.setCursor(225, 28);
     tft.print("PUBLIC IP");
     tft.setCursor(225, 39);
-    tft.print(getPublicIP());
+    tft.print(getPublicIPCached());
     tft.setCursor(225, 50);
     tft.print("LOCAL IP");
     tft.setCursor(225, 61);
@@ -5994,7 +6041,7 @@ void monedaYdado(unsigned long mElapsed)
   unsigned long segundo = timeClient.getSeconds();
   int segundos = segundo % 60;
   char horaStr[9]; // Buffer para almacenar la hora en formato HH:MM:SS
-  sprintf(horaStr, "%02d:%02d:%02d", horita, minutitos, segundos);
+  snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", horita, minutitos, segundos);
   incrementCounter();
   if (actualizarc == 0)
   {
@@ -12913,8 +12960,8 @@ void analiCadaSegundo(unsigned long frame)
     if (segundos == 0 && !mensajeEnviado)
     {
       char buffer[50];
-      sprintf(buffer, "M8AX - %02d/%02d/%d %02d:%02d:%02d - M8AX",
-              dia, mes, anio, horita, minutitos, segundos);
+      snprintf(buffer, sizeof(buffer), "M8AX - %02d/%02d/%d %02d:%02d:%02d - M8AX",
+               dia, mes, anio, horita, minutitos, segundos);
       Serial.println(buffer);
       mensajeEnviado = true;
       if (millis() - arrankito <= 300000)
@@ -12991,8 +13038,7 @@ void analiCadaSegundo(unsigned long frame)
     tft.setTextColor(colors[colorIndex]);
     tft.setTextSize(3), tft.setCursor(0, 0);
     const char *mensaje1 = (rndnumero % 2 == 0) ? "La Esperanza Es\nLo Ultimo Que\nSe Pierde...\nLo Conseguiremos!\n\n     VAMOS !" : "Hope Is The Last\nThing To Lose, We\nWill Achieve It!\n\n    COME ON !";
-    tft.println(mensaje1);
-    tft.setTextSize(1), tft.println("");
+    tft.println(mensaje1), tft.setTextSize(1), tft.println("");
     tft.setTextSize(2), tft.setTextColor(TFT_WHITE);
     tft.println("     ... By M8AX ..."), delay(3000);
   }
@@ -13023,8 +13069,7 @@ void tDisplay_AnimateCurrentScreen(unsigned long frame)
     ch.ultLlamada = tt.ultLlamada = pm.ultLlamada = antes;
   }
 
-  ContadorEspecial++;
-  uncontadormas++;
+  ContadorEspecial++, uncontadormas++;
   if (ContadorEspecial % 5 == 0)
   {
     analiCadaSegundo(frame);

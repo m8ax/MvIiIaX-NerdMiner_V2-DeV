@@ -44,9 +44,9 @@
  *   XIII                  - **Parpadeo Rápido Corto + Pausa 2s + Parpadeo Rápido Corto Después De Enviar Mensaje A Telegram** → Error En Envío :(
  *   XIV                   - **Parpadeos Largos** → Temperatura Superior A 75°C.
  *   XV                    - **Share Enviado A La Pool** → 5 Ticks Rápidos Del LED.
- *   XVI                   - **Ritmo "TA TA RI ROO RI ROOOO" ( Cumpleaños Feliz )** → ¡Es El Cumpleaños De M8AX! ( 10 De Marzo, De 8h A 20h ). Sale Tras Los Ticks De Minado, Cada 20s.
+ *   XVI                   - **Ritmo 'TA TA RI ROO RI ROOOO' ( Cumpleaños Feliz ) → ¡Es El Cumpleaños De M8AX! O De ¡Mi Madre! ( 10 De Marzo, De 8h A 20h O 10 De Noviembre Respectivamente A Las Mismas Horas ). Sale Tras Los Ticks De Minado, Cada 20s.
  *   XVII                  - NOTA - Si La Temperatura Pasa De 80°C, El Dispositivo Entrará En Deep Sleep 10 Min, Pasados Los 10 Min, Rearrancará.
- *   XVIII                 - Espero Que Os Guste Y Minéis Un Bloque Y Si Es Así ¡Dadme Algo Coño!
+ *   XVIII                 - Espero Que Os Guste Y Minéis Un Bloque Y Si Es Así ¡Dadme Algo, Coño!
  *   XIX                   - ¡A Minar!
  *
  *
@@ -71,7 +71,7 @@
  *   5 - "Forma De Almacenar Valor Que No Depende De Gobiernos Ni Instituciones." – Barry Silbert, CEO De Digital Currency Group.
  *
  *
- *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2495 Líneas De Código En 11h --- ///\\\
+ *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2500 Líneas De Código En 11h --- ///\\\
  *
  *                                                     .M8AX Corp. - ¡A Minar!
  *
@@ -271,8 +271,8 @@ void MostrarComportamientoLED()
   Serial.println(" XIII                - Parpadeo Rápido Corto + Pausa 2s + Parpadeo Rápido Corto Después De Enviar Mensaje A Telegram → Error En Envío :(");
   Serial.println(" XIV                 - Parpadeos Largos → Temperatura Superior A 75°C.");
   Serial.println(" XV                  - Share Enviado A La Pool → 5 Ticks Rápidos Del LED.");
-  Serial.println(" XVI                 - Ritmo 'TA TA RI ROO RI ROOOO' ( Cumpleaños Feliz ) → ¡Es El Cumpleaños De M8AX! ( 10 De Marzo, De 8h A 20h ). Sale Tras Los Ticks De Minado, Cada 20s.");
-  Serial.println(" XVII                - Nota - Si La Temperatura Pasa De 80°C, El Dispositivo Entrará En Deep Sleep 10 Min. Pasados Los 10 Min, Rearrancará.");
+  Serial.println(" XVI                 - Ritmo 'TA TA RI ROO RI ROOOO' ( Cumpleaños Feliz ) → ¡Es El Cumpleaños De M8AX! O De ¡Mi Madre! ( 10 De Marzo, De 8h A 20h O 10 De Noviembre Respectivamente A Las Mismas Horas ). Sale Tras Los Ticks De Minado, Cada 20s.");
+  Serial.println(" XVII                - Nota - Si La Temperatura Pasa De 80°C, El Dispositivo Entrará En Deep Sleep 10 Min, Pasados Los 10 Min, Rearrancará.");
   Serial.println(" XVIII               - Espero Que Os Guste Y Minéis Un Bloque Y Si Es Así ¡Dadme Algo, Coño!");
   Serial.println(" XIX                 - 👽 👽 👽  ¡A Minar!  👽 👽 👽");
   Serial.println();
@@ -940,6 +940,8 @@ void fiestaLED()
 
 #define CUMPLE_DIA 10
 #define CUMPLE_MES 3
+#define CUMPLEM_DIA 10
+#define CUMPLEM_MES 11
 
 void cumpleLED()
 {
@@ -2069,6 +2071,11 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     Serial.println(">>> M8AX - ¡ FELIZ CUMPLEAÑOS M8AX !");
     cumpleLED();
   }
+  if (dia == CUMPLEM_DIA && mes == CUMPLEM_MES && horas >= 8 && horas < 20 && ganador == 0 && hhashrate > 0 && cuenta % 20 == 0)
+  {
+    Serial.println(">>> M8AX - ¡ FELIZ CUMPLEAÑOS MAMÁ !");
+    cumpleLED();
+  }
   if (cuenta == 15)
   {
     sincronizarTiempo();
@@ -2410,12 +2417,10 @@ void noDisplay_LoadingScreen(void)
     vTaskDelay(pdMS_TO_TICKS(600));
     if (i == 3)
     {
-      Serial.print("   ");
-      vTaskDelay(pdMS_TO_TICKS(1500));
+      Serial.print("   "), vTaskDelay(pdMS_TO_TICKS(1500));
     }
   }
-  Serial.print("\n\n");
-  vTaskDelay(pdMS_TO_TICKS(500));
+  Serial.print("\n\n"), vTaskDelay(pdMS_TO_TICKS(500));
 }
 
 void noDisplay_SetupScreen(void)

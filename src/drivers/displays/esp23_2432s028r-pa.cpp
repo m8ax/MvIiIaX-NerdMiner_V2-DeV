@@ -92,7 +92,7 @@
  *
  *                                 HASHRATE - 380 / 390 KH/S
  *
- *                     Tmp. De Programación 29H - 26000 Líneas De Código
+ *                     Tmp. De Programación 30H - 26525 Líneas De Código
  *                     -------------------------------------------------
  *
  ****************************************************************************************************************/
@@ -224,7 +224,7 @@ SPIClass hSPI(HSPI);
 TFT_eTouch<TFT_eSPI> touch(tft, ETOUCH_CS, 0xFF, hSPI);
 
 int colorI = 0, colorM8 = 0, colorIndex = 0, maxtemp = 0, mintemp = 1000, limite = 0, zonilla, solounavez = 0, solouna = 0, sumatele = 1;
-uint16_t colors[] = {TFT_WHITE, TFT_RED, TFT_GREEN, TFT_BLUE, TFT_YELLOW, TFT_CYAN, TFT_MAGENTA, TFT_ORANGE, TFT_GREENYELLOW, TFT_PINK, TFT_LIGHTGREY, TFT_SKYBLUE, TFT_OLIVE, TFT_GOLD, TFT_SILVER};
+uint16_t colors[] = {TFT_WHITE, TFT_RED, TFT_GREEN, TFT_BLUE, TFT_YELLOW, TFT_CYAN, TFT_MAGENTA, TFT_ORANGE, TFT_GREENYELLOW, TFT_PINK, TFT_VIOLET, TFT_SKYBLUE, 0x04FF, TFT_GOLD, 0xF810};
 uint32_t rndnumero, uncontadormas = 0, refresca = 0, cuentita = 0, numnotis = 0, numfrases = 0, detectar = 0, detectar2 = 0;
 unsigned long lastTelegramEpochTime = 0;       // Guarda el tiempo de la última ejecución (en segundos desde Epoch)
 unsigned long startTime = 0;                   // Para guardar Epoch de inicio
@@ -2723,47 +2723,48 @@ static const char *const WEB_PANT[] = {
     "Minero - Pantalla Principal: Hashrate, Pool Y Datos De Minado",                       // 0  MinerScreen
     "Precio BTC - Precio En Grande, Altura De Bloque, Hashrate Y Fecha",                   // 1  BTCprice
     "Reloj - Hora Y Fecha",                                                                // 2  ClockScreen
-    "Tiempo - Temperatura, Humedad, Presión, Viento, Lluvia, UV Y Previsión",              // 3  WeatherScreen
-    "Astronomía - Luna Dibujada, Fase, Salida Y Puesta, Distancia Y Todos Sus Datos",      // 4  AstroScreen
-    "ECG Hashrate - Electro Con Los Últimos 30 Min De Hashrate",                           // 5  ECGScreen
-    "Gran Hash - Hora, Fecha, Precio BTC A 1 Día Y 1 Semana Y Barra De Hash/s",            // 6  granHash
-    "Hash Gigante - Hashrate En Números Gigantes Con Barra De Criptos",                    // 7  hashGigante
-    "Reloj Rico / No Rico - Hora, Fecha, KH/s, Bloques Válidos Y Barras De KH/s Y 24 H",   // 8  RelojDeNumeros
-    "Frases Bitcoin - Frases Aleatorias Sobre Bitcoin",                                    // 9  m8axScreen7
-    "Datos Del Minero - KH/s, WiFi, Ciudad, Temperatura Y Enlaces",                        // 10 m8axScreen1
-    "Calendario - Calendario Del Mes Con La Hora En Dígitos",                              // 11 m8axScreen2
-    "Factorización Nerd - Factorizando Números Y Datos Nerd ( GH/Día, GOPS, MOPS, TOPS )", // 12 MegaNerd
-    "Noticias - Noticias Numeradas Con Hora, Fecha, KH/s, Temperatura Y Rico / No Rico",   // 13 m8axScreen5
-    "Frases - Frases Numeradas Con Fecha, KH/s, Temperatura Y Rico / No Rico",             // 14 m8axScreen6
-    "Banner M8AX - Banner Animado ( Necesita RAM Libre )",                                 // 15 BannerScreen
-    "Primos - Cálculo De Números Primos",                                                  // 16 Primos
-    "Cifras - Juego De Cifras Que Se Resuelve Solo En Bucle",                              // 17 Cifras
-    "Hanoi - Torres De Hanoi Resolviéndose Solas",                                         // 18 Hanoi
-    "Tetris - Tetris Jugado Por La CPU",                                                   // 19 Tetris
-    "Ajedrez - Partida De Ajedrez Entre Dos CPU",                                          // 20 Ajedrez
-    "Galaxian - Galaxian Jugado Por La CPU",                                               // 21 Galaxian
-    "Nemesis - Matamarcianos Estilo Gradius",                                              // 22 Nemesis
-    "Asteroides - Asteroides Jugado Por La CPU",                                           // 23 Asteroides
-    "Pong - Pong Con Hashrate Y Hora",                                                     // 24 Pong
-    "Krakout - Rompeladrillos Estilo Arkanoid",                                            // 25 Krakout
-    "Snake - Snake Jugado Por La CPU",                                                     // 26 Snake
-    "Flappy Hash - Flappy Bird Con Tu Hashrate",                                           // 27 FlappyHash
-    "Doom - Demo 3D Estilo Doom",                                                          // 28 Doom
-    "Life - Juego De La Vida De Conway",                                                   // 29 Life
-    "Fractales - Mandelbrot, Julia, Burning Ship, Tricorn Y Newton",                       // 30 Fractal
-    "Fractal 3D - Fractales En 3D",                                                        // 31 Fractal3D
-    "Atractores - Atractores Extraños",                                                    // 32 Atractores
-    "Galaxias - Simulación De Galaxias",                                                   // 33 Galaxias
-    "Lluvia - Efecto De Lluvia Animada",                                                   // 34 Rain
-    "Acuario - Peces, Cangrejo Y Algas",                                                   // 35 Acuario
-    "Demoscene - Efectos Calculados Pixel A Pixel",                                        // 36 Demo
-    "Dado Y Moneda - El Dado Y La Moneda De La Suerte",                                    // 37 monedaYdado
-    "Notas - Bloc De Notas Con Teclado Táctil",                                            // 38 Notas
-    "Calculadora - Calculadora Táctil",                                                    // 39 Calc
-    "Simon - Juego De Memoria Simon",                                                      // 40 Simon
-    "Conecta 4 - El 4 En Raya Contra La CPU",                                              // 41 Conecta4
-    "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 42 m8axScreen3
-    "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal"};                            // 43 m8axScreen4
+    "Halving - Cuenta Atrás Del Halving Y Fuegos Artificiales Con Cada Share",             // 3  Halving Y Fuegos
+    "Tiempo - Temperatura, Humedad, Presión, Viento, Lluvia, UV Y Previsión",              // 4  WeatherScreen
+    "Astronomía - Luna Dibujada, Fase, Salida Y Puesta, Distancia Y Todos Sus Datos",      // 5  AstroScreen
+    "ECG Hashrate - Electro Con Los Últimos 30 Min De Hashrate",                           // 6  ECGScreen
+    "Gran Hash - Hora, Fecha, Precio BTC A 1 Día Y 1 Semana Y Barra De Hash/s",            // 7  granHash
+    "Hash Gigante - Hashrate En Números Gigantes Con Barra De Criptos",                    // 8  hashGigante
+    "Reloj Rico / No Rico - Hora, Fecha, KH/s, Bloques Válidos Y Barras De KH/s Y 24 H",   // 9  RelojDeNumeros
+    "Frases Bitcoin - Frases Aleatorias Sobre Bitcoin",                                    // 10 m8axScreen7
+    "Datos Del Minero - KH/s, WiFi, Ciudad, Temperatura Y Enlaces",                        // 11 m8axScreen1
+    "Calendario - Calendario Del Mes Con La Hora En Dígitos",                              // 12 m8axScreen2
+    "Factorización Nerd - Factorizando Números Y Datos Nerd ( GH/Día, GOPS, MOPS, TOPS )", // 13 MegaNerd
+    "Noticias - Noticias Numeradas Con Hora, Fecha, KH/s, Temperatura Y Rico / No Rico",   // 14 m8axScreen5
+    "Frases - Frases Numeradas Con Fecha, KH/s, Temperatura Y Rico / No Rico",             // 15 m8axScreen6
+    "Banner M8AX - Banner Animado ( Necesita RAM Libre )",                                 // 16 BannerScreen
+    "Primos - Cálculo De Números Primos",                                                  // 17 Primos
+    "Cifras - Juego De Cifras Que Se Resuelve Solo En Bucle",                              // 18 Cifras
+    "Hanoi - Torres De Hanoi Resolviéndose Solas",                                         // 19 Hanoi
+    "Tetris - Tetris Jugado Por La CPU",                                                   // 20 Tetris
+    "Ajedrez - Partida De Ajedrez Entre Dos CPU",                                          // 21 Ajedrez
+    "Galaxian - Galaxian Jugado Por La CPU",                                               // 22 Galaxian
+    "Nemesis - Matamarcianos Estilo Gradius",                                              // 23 Nemesis
+    "Asteroides - Asteroides Jugado Por La CPU",                                           // 24 Asteroides
+    "Pong - Pong Con Hashrate Y Hora",                                                     // 25 Pong
+    "Krakout - Rompeladrillos Estilo Arkanoid",                                            // 26 Krakout
+    "Snake - Snake Jugado Por La CPU",                                                     // 27 Snake
+    "Flappy Hash - Flappy Bird Con Tu Hashrate",                                           // 28 FlappyHash
+    "Doom - Demo 3D Estilo Doom",                                                          // 29 Doom
+    "Life - Juego De La Vida De Conway",                                                   // 30 Life
+    "Fractales - Mandelbrot, Julia, Burning Ship, Tricorn Y Newton",                       // 31 Fractal
+    "Fractal 3D - Fractales En 3D",                                                        // 32 Fractal3D
+    "Atractores - Atractores Extraños",                                                    // 33 Atractores
+    "Galaxias - Simulación De Galaxias",                                                   // 34 Galaxias
+    "Lluvia - Efecto De Lluvia Animada",                                                   // 35 Rain
+    "Acuario - Peces, Cangrejo Y Algas",                                                   // 36 Acuario
+    "Demoscene - Efectos Calculados Pixel A Pixel",                                        // 37 Demo
+    "Dado Y Moneda - El Dado Y La Moneda De La Suerte",                                    // 38 monedaYdado
+    "Notas - Bloc De Notas Con Teclado Táctil",                                            // 39 Notas
+    "Calculadora - Calculadora Táctil",                                                    // 40 Calc
+    "Simon - Juego De Memoria Simon",                                                      // 41 Simon
+    "Conecta 4 - El 4 En Raya Contra La CPU",                                              // 42 Conecta4
+    "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 43 m8axScreen3
+    "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal"};                            // 44 m8axScreen4
 #define WEB_NPANT ((int)(sizeof(WEB_PANT) / sizeof(WEB_PANT[0])))
 
 static void webBarra()
@@ -4217,162 +4218,151 @@ void printPoolData()
   }
 }
 
-void esp32_2432S028R_MinerScreen(unsigned long mElapsed)
+enum
 {
-  mineria = getMiningData(mElapsed);
-  detectar = 0;
-  unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
-  struct tm timeinfo_buf;
-  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
-  struct tm *timeinfo = &timeinfo_buf;  // Convertir a una estructura de fecha y hora
-  int dia = timeinfo->tm_mday;          // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;       // Mes (1 a 12)
-  int anio = timeinfo->tm_year + 1900;  // Año (por defecto es desde 1900)
-  int horita = timeinfo->tm_hour;       // Hora
-  int minutitos = timeinfo->tm_min;     // Minutos
-  int segundos = timeinfo->tm_sec;      // Segundos
-  int wday = timeinfo->tm_wday;         // Día semana 0 - 6
-  int diaSemana = wday == 0 ? 7 : wday; // Si es domingo (0), lo cambiamos a 7
-  int diaDelAno = timeinfo->tm_yday;    // Día del año 0 - 366
-  int segundosDelDia = horita * 3600 + minutitos * 60 + segundos;
-  uint32_t segundosDelAno = diaDelAno * 86400 + segundosDelDia, segundosTotalesDelAno = esBisiesto(anio) ? 366 * 86400 : 365 * 86400;
-  tft.setTextFont(1);
-  tft.setTextSize(1);
-  printPoolData();
-  if (hasChangedScreen)
-    tft.pushImage(0, 0, initWidth, initHeight, MinerScreen);
-  hasChangedScreen = false;
-  int wdtOffset = 190;
-  // Recreate sprite to the right side of the screen
-  createBackgroundSprite(WIDTH - 5, HEIGHT - 7);
-  // Print background screen
-  background.pushImage(-190, 0, MinerWidth, MinerHeight, MinerScreen);
-  // Total hashes
-  render.setFontSize(14);
-  render.rdrawString(mineria.totalMHashes.c_str(), 273 - wdtOffset, 143, TFT_BLACK);
-  // Block templates
-  render.setFontSize(16);
-  render.setAlignment(Align::TopLeft);
-  render.drawString(mineria.templates.c_str(), 188 - wdtOffset, 21, 0xDEDB);
-  // Best diff
-  render.drawString(mineria.bestDiff.c_str(), 188 - wdtOffset, 48, 0xDEDB);
-  // 32Bit shares
-  render.setFontSize(18);
-  render.drawString(mineria.completedShares.c_str(), 188 - wdtOffset, 74, 0xDEDB);
-  // Hores
-  render.setFontSize(12);
-  render.rdrawString(mineria.timeMining.c_str(), 310 - wdtOffset, 106, 0xDEDB);
-  // Valid Blocks
-  render.setFontSize(24);
-  render.setAlignment(Align::TopCenter);
-  render.drawString(mineria.valids.c_str(), 287 - wdtOffset, 56, (mineria.valids.toInt() == 0) ? 0xF00F : 0x07E0);
-  // Print Temp
-  render.setFontSize(10);
-  render.rdrawString(mineria.temp.c_str(), 239 - wdtOffset, 1, TFT_BLACK);
-  render.setFontSize(4);
-  render.rdrawString(String(0).c_str(), 244 - wdtOffset, 3, TFT_BLACK);
-  // Print Hour
-  render.setFontSize(10);
-  render.rdrawString(mineria.currentTime.c_str(), 286 - wdtOffset, 1, TFT_BLACK);
-  // Push prepared background to screen
-  background.pushSprite(190, 0);
-  // Delete sprite to free the memory heap
-  background.deleteSprite();
-  // printheap();
-  // Serial.println("=========== Mining Display ==============") ;
-  // Create background sprite to print data at once
-  createBackgroundSprite(WIDTH - 7, HEIGHT - 100); // initHeight); //Background Sprite
-  // Print background screen
-  background.pushImage(0, -90, MinerWidth, MinerHeight, MinerScreen);
-  // Hashrate
-  render.setFontSize(30);
-  render.setCursor(24, 121);
-  render.setFontColor(TFT_BLACK);
-  render.rdrawString(mineria.currentHashRate.c_str(), 121, 118 - 90, TFT_BLACK);
-  // Push prepared background to screen
-  background.pushSprite(0, 90);
-  // Delete sprite to free the memory heap
-  background.deleteSprite();
-  tft.setTextColor(colors[colorI]);
-  tft.setCursor(33, 107);
-  tft.print("             ");
-  String pool = Settings.PoolAddress;
-  const char *prefijos[] = {"stratum+tcp://", "pool.", "web.", "eu.", "stratum."};
-  for (int i = 0; i < 5; i++)
-    if (pool.startsWith(prefijos[i]))
-      pool = pool.substring(strlen(prefijos[i]));
-  if (pool.length() > 15)
-    pool = pool.substring(0, 15);
-  String extra = "";
-  int ciclo = segundos % 20;
-  if (ciclo < 5 && pool.length() > 0)
-    extra = pool; // 5 s la pool
-  else if (ciclo >= 10 && ciclo < 15)
-    extra = "Heap " + String(ESP.getFreeHeap() / 1024) + "/" + String(ESP.getMaxAllocHeap() / 1024) + "KB"; // 5 s la RAM
+  C_TOTAL,
+  C_TEMPL,
+  C_BEST,
+  C_SHARES,
+  C_HORAS,
+  C_VALIDS,
+  C_CABECERA,
+  C_HASH,
+  C_POOL,
+  N_CAMPOS
+};
 
-  if (extra.length() > 0)
+#define M8_IZQ 0
+#define M8_DER 1
+#define M8_CEN 2
+
+#define NCOLORES (sizeof(colors) / sizeof(colors[0]))
+
+struct Fondo
+{
+  const uint16_t *img;
+  int w, h;
+};
+static const Fondo F_MINER = {MinerScreen, MinerWidth, MinerHeight};
+static const Fondo F_RELOJ = {minerClockScreen, minerClockWidth, minerClockHeight};
+static const Fondo F_PRECIO = {priceScreen, priceScreenWidth, priceScreenHeight};
+
+#define LON_CACHE 32
+typedef char Cache[LON_CACHE];
+
+#define INVALIDAR(c, n)              \
+  do                                 \
+  {                                  \
+    for (int _i = 0; _i < (n); _i++) \
+    {                                \
+      (c)[_i][0] = 1;                \
+      (c)[_i][1] = 0;                \
+    }                                \
+  } while (0)
+
+static bool abrirCampo(const Fondo &f, int x, int y, int w, int h)
+{
+  if (!createBackgroundSprite(w, h))
+    return false;
+  background.pushImage(-x, -y, f.w, f.h, f.img);
+  return true;
+}
+
+static void cerrarCampo(int x, int y)
+{
+  background.pushSprite(x, y);
+  background.deleteSprite();
+}
+
+static void campo(const Fondo &f, int x, int y, int w, int h, const char *txt, Cache c,
+                  int tam, uint16_t col, int modo)
+{
+  if (strncmp(c, txt, LON_CACHE - 1) == 0)
+    return;
+  if (!abrirCampo(f, x, y, w, h))
+    return;
+  strlcpy(c, txt, LON_CACHE);
+  render.setFontSize(tam);
+  if (modo == M8_DER)
+    render.rdrawString(txt, w - 1, 0, col);
+  else if (modo == M8_CEN)
   {
-    tft.setCursor(69 - (int)extra.length() * 3, 107); // centrado, mismo hueco
-    tft.print(extra);
+    render.setAlignment(Align::TopCenter);
+    render.drawString(txt, w / 2, 0, col);
   }
   else
   {
-    tft.setCursor(33, 107);
-    tft.print(segundos % 2 == 0 ? "- EHD-MDDD -" : "- MvIiIaX -");
+    render.setAlignment(Align::TopLeft);
+    render.drawString(txt, 0, 0, col);
   }
-  int X_INICIO = 155;
-  int X_FINAL = 310;
-  int Y_POS = 104;
-  int longitud_total = X_FINAL - X_INICIO;
-  int longitud_pintada = (longitud_total * segundosDelDia) / 86400;
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKGREY);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorI]);
-  X_INICIO = 155;
-  X_FINAL = 310;
-  Y_POS = 124;
-  longitud_total = X_FINAL - X_INICIO;
-  longitud_pintada = (longitud_total * segundos) / 59;
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKGREY);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorI]);
-  X_INICIO = 3;
-  X_FINAL = 167;
-  Y_POS = 161;
-  longitud_total = X_FINAL - X_INICIO;
-  longitud_pintada = (longitud_total * diaSemana) / 7;
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKGREY);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorI]);
-  X_INICIO = 173;
-  X_FINAL = 316;
-  Y_POS = 137;
-  longitud_total = X_FINAL - X_INICIO;
-  longitud_pintada = (longitud_total * mineria.currentHashRate.toInt()) / 400;
-  if (longitud_pintada > longitud_total)
-    longitud_pintada = longitud_total;
-  if (longitud_pintada < 0)
-    longitud_pintada = 0;
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKGREY);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorI]);
-  X_INICIO = 110;
-  X_FINAL = 212;
-  Y_POS = 11;
-  longitud_total = X_FINAL - X_INICIO;
-  longitud_pintada = (longitud_total * minutitos) / 59;
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKGREY);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorI]);
-  X_INICIO = 184;
-  X_FINAL = 316;
-  Y_POS = 165;
-  longitud_total = X_FINAL - X_INICIO;
-  longitud_pintada = (longitud_total * (segundosDelAno / 60)) / (segundosTotalesDelAno / 60);
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKGREY);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorI]);
+  cerrarCampo(x, y);
+}
+
+static void campoLibre(const Fondo &f, int x, int y, int w, int h, const char *txt, Cache c,
+                       const GFXfont *fuente, uint16_t col)
+{
+  if (strncmp(c, txt, LON_CACHE - 1) == 0)
+    return;
+  if (!abrirCampo(f, x, y, w, h))
+    return;
+  strlcpy(c, txt, LON_CACHE);
+  background.setFreeFont(fuente);
+  background.setTextSize(1);
+  background.setTextDatum(TL_DATUM);
+  background.setTextColor(col);
+  background.drawString(txt, 0, 0, GFXFF);
+  cerrarCampo(x, y);
+}
+
+static void barra(int x0, int x1, int y, long pintada, int &ant)
+{
+  int total = x1 - x0;
+  if (pintada < 0)
+    pintada = 0;
+  if (pintada > total)
+    pintada = total;
+  int p = (int)pintada;
+  if (p == ant)
+    return;
+  ant = p;
+  uint16_t col = colors[esp_random() % NCOLORES];
+  tft.drawFastHLine(x0, y - 1, p + 1, TFT_DARKGREY);
+  tft.drawFastHLine(x0, y, p + 1, col);
+  tft.drawFastHLine(x0, y + 1, p + 1, TFT_DARKGREY);
+  if (p < total)
+    tft.fillRect(x0 + p + 1, y - 1, total - p, 3, TFT_DARKGREY);
+}
+
+static void barraGruesa(int x0, int x1, int y, long pintada, int &ant)
+{
+  int total = x1 - x0;
+  if (pintada < 0)
+    pintada = 0;
+  if (pintada > total)
+    pintada = total;
+  int p = (int)pintada;
+  if (p == ant)
+    return;
+  ant = p;
+  uint16_t col = colors[esp_random() % NCOLORES];
+  if (p > 0)
+    tft.fillRect(x0, y - 1, p, 4, col);
+  tft.fillRect(x0 + p, y - 1, total + 1 - p, 4, TFT_DARKGREY);
+}
+
+static void logSerie(uint32_t epoch)
+{
+  static uint32_t ult = 0;
+  if (epoch - ult < 0)
+    return;
+  ult = epoch;
+  Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
+                mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(),
+                mineria.currentHashRate.c_str(), mineria.temp.c_str());
+}
+
+static void tareasPeriodicas()
+{
   cuentita++;
   if (cuentita == 15)
   {
@@ -4380,40 +4370,170 @@ void esp32_2432S028R_MinerScreen(unsigned long mElapsed)
     obtenerLocYTemp();
     obtenerVariacionesBTC(variacion1dia, variacion1semana);
   }
-  Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
-                mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
+}
+
+void esp32_2432S028R_MinerScreen(unsigned long mElapsed)
+{
+  static Cache cache[N_CAMPOS];
+  static int ant[6] = {-1, -1, -1, -1, -1, -1};
+  static char poolCorto[16];
+
+  mineria = getMiningData(mElapsed);
+  detectar = 0;
+
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+  struct tm timeinfo_buf;
+  m8axGmtime(epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf;
+  int anio = timeinfo->tm_year + 1900;
+  int horita = timeinfo->tm_hour;
+  int minutitos = timeinfo->tm_min;
+  int segundos = timeinfo->tm_sec;
+  int wday = timeinfo->tm_wday;
+  int diaSemana = wday == 0 ? 7 : wday;
+  int diaDelAno = timeinfo->tm_yday;
+  int segundosDelDia = horita * 3600 + minutitos * 60 + segundos;
+  uint32_t segundosDelAno = diaDelAno * 86400 + segundosDelDia;
+  uint32_t segundosTotalesDelAno = esBisiesto(anio) ? 366 * 86400 : 365 * 86400;
+
+  tft.setTextFont(1);
+  tft.setTextSize(1);
+  printPoolData();
+
+  if (hasChangedScreen)
+  {
+    tft.pushImage(0, 0, initWidth, initHeight, MinerScreen);
+    INVALIDAR(cache, N_CAMPOS);
+    for (int i = 0; i < 6; i++)
+      ant[i] = -1;
+
+    const char *p = Settings.PoolAddress.c_str();
+    static const char *const prefijos[] = {"stratum+tcp://", "pool.", "web.", "eu.", "stratum."};
+    for (int i = 0; i < 5; i++)
+      if (strncmp(p, prefijos[i], strlen(prefijos[i])) == 0)
+        p += strlen(prefijos[i]);
+    strlcpy(poolCorto, p, sizeof(poolCorto));
+  }
+  hasChangedScreen = false;
+
+  campo(F_MINER, 190, 143, 84, 21, mineria.totalMHashes.c_str(), cache[C_TOTAL], 14, TFT_BLACK, M8_DER);
+  campo(F_MINER, 188, 21, 74, 27, mineria.templates.c_str(), cache[C_TEMPL], 16, 0xDEDB, M8_IZQ);
+  campo(F_MINER, 188, 48, 74, 26, mineria.bestDiff.c_str(), cache[C_BEST], 16, 0xDEDB, M8_IZQ);
+  campo(F_MINER, 188, 74, 74, 29, mineria.completedShares.c_str(), cache[C_SHARES], 18, 0xDEDB, M8_IZQ);
+  campo(F_MINER, 190, 106, 121, 17, mineria.timeMining.c_str(), cache[C_HORAS], 12, 0xDEDB, M8_DER);
+  campo(F_MINER, 262, 56, 50, 42, mineria.valids.c_str(), cache[C_VALIDS], 24,
+        (mineria.valids.toInt() == 0) ? 0xF00F : 0x07E0, M8_CEN);
+
+  {
+    char clave[LON_CACHE];
+    snprintf(clave, sizeof(clave), "%s|%s", mineria.temp.c_str(), mineria.currentTime.c_str());
+    if (strncmp(clave, cache[C_CABECERA], LON_CACHE - 1) != 0 && abrirCampo(F_MINER, 190, 1, 98, 20))
+    {
+      strlcpy(cache[C_CABECERA], clave, LON_CACHE);
+      render.setFontSize(10);
+      render.rdrawString(mineria.temp.c_str(), 49, 0, TFT_BLACK);
+      render.setFontSize(4);
+      render.rdrawString("0", 54, 2, TFT_BLACK);
+      render.setFontSize(10);
+      render.rdrawString(mineria.currentTime.c_str(), 96, 0, TFT_BLACK);
+      cerrarCampo(190, 1);
+    }
+  }
+
+  campo(F_MINER, 0, 116, 122, 42, mineria.currentHashRate.c_str(), cache[C_HASH], 30, TFT_BLACK, M8_DER);
+
+  {
+    char txt[32];
+    int xTxt;
+    int ciclo = segundos % 20;
+    if (ciclo < 5 && poolCorto[0] != 0)
+    {
+      strlcpy(txt, poolCorto, sizeof(txt));
+      xTxt = 69 - (int)strlen(txt) * 3 - 20;
+    }
+    else if (ciclo >= 10 && ciclo < 15)
+    {
+      snprintf(txt, sizeof(txt), "Heap %u/%uKB", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
+      xTxt = 69 - (int)strlen(txt) * 3 - 20;
+    }
+    else
+    {
+      strcpy(txt, (segundos % 2 == 0) ? "- EHD-MDDD -" : "- MvIiIaX -");
+      xTxt = 33 - 20;
+    }
+    if (strncmp(txt, cache[C_POOL], LON_CACHE - 1) != 0 && abrirCampo(F_MINER, 20, 105, 100, 11))
+    {
+      strlcpy(cache[C_POOL], txt, LON_CACHE);
+      colorI = esp_random() % NCOLORES;
+      background.setTextFont(1);
+      background.setTextSize(1);
+      background.setTextColor(colors[colorI]);
+      background.setCursor(xTxt, 2);
+      background.print(txt);
+      cerrarCampo(20, 105);
+    }
+  }
+
+  tft.startWrite();
+  barra(155, 310, 104, (long)(310 - 155) * segundosDelDia / 86400, ant[0]);
+  barra(155, 310, 124, (long)(310 - 155) * segundos / 59, ant[1]);
+  barra(3, 167, 161, (long)(167 - 3) * diaSemana / 7, ant[2]);
+  barra(173, 316, 137, (long)(316 - 173) * mineria.currentHashRate.toInt() / 400, ant[3]);
+  barra(110, 212, 11, (long)(212 - 110) * minutitos / 59, ant[4]);
+  barra(184, 316, 165, (long)(316 - 184) * (segundosDelAno / 60) / (segundosTotalesDelAno / 60), ant[5]);
+  tft.endWrite();
+
+  tareasPeriodicas();
+  logSerie(epoch);
   manejandoLeds(mineria.currentHashRate.toFloat());
 #ifdef DEBUG_MEMORY
-  // Print heap
   printheap();
 #endif
 }
 
+enum
+{
+  K_HASH,
+  K_ALTURA,
+  K_PRECIO,
+  K_HORA,
+  K_FECHA,
+  N_CAMPOS_K
+};
+
 void esp32_2432S028R_ClockScreen(unsigned long mElapsed)
 {
+  static Cache cache[N_CAMPOS_K];
+  static int ant[2] = {-1, -1};
+
   mineria = getMiningData(mElapsed);
-  unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
   struct tm timeinfo_buf;
-  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
-  struct tm *timeinfo = &timeinfo_buf; // Convertir a una estructura de fecha y hora
-  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;      // Mes (1 a 12)
-  int anio = timeinfo->tm_year + 1900; // Año (por defecto es desde 1900)
-  int diaDelAno = timeinfo->tm_yday;   // 0-365
-  int horita = timeinfo->tm_hour;      // Hora
-  int minutitos = timeinfo->tm_min;    // Minutos
-  int segundos = timeinfo->tm_sec;     // Segundos
+  m8axGmtime(epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf;
+  int dia = timeinfo->tm_mday;
+  int mes = timeinfo->tm_mon + 1;
+  int anio = timeinfo->tm_year + 1900;
+  int diaDelAno = timeinfo->tm_yday;
+  int horita = timeinfo->tm_hour;
+  int minutitos = timeinfo->tm_min;
+  int segundos = timeinfo->tm_sec;
   int segundosDelDia = horita * 3600 + minutitos * 60 + segundos;
-  uint32_t segundosDelAno = diaDelAno * 86400 + segundosDelDia, segundosTotalesDelAno = esBisiesto(anio) ? 366 * 86400 : 365 * 86400;
-  // Formatear la hora en "00:00:00"
+  uint32_t segundosDelAno = diaDelAno * 86400 + segundosDelDia;
+  uint32_t segundosTotalesDelAno = esBisiesto(anio) ? 366 * 86400 : 365 * 86400;
+
   char horaFormateada[9];
-  sprintf(horaFormateada, "%02d:%02d:%02d", horita, minutitos, segundos);
-  // Formatear la fecha en "dia/mes/año"
+  snprintf(horaFormateada, sizeof(horaFormateada), "%02d:%02d:%02d", horita, minutitos, segundos);
   char fechaFormateada[11];
-  sprintf(fechaFormateada, "%02d/%02d/%04d", dia, mes, anio);
+  snprintf(fechaFormateada, sizeof(fechaFormateada), "%02d/%02d/%04d", dia, mes, anio);
+
   if (hasChangedScreen)
+  {
     tft.pushImage(0, 0, minerClockWidth, minerClockHeight, minerClockScreen);
+    INVALIDAR(cache, N_CAMPOS_K);
+    ant[0] = ant[1] = -1;
+  }
   detectar = 0;
   printPoolData();
   if (detectar2 == 0)
@@ -4428,66 +4548,22 @@ void esp32_2432S028R_ClockScreen(unsigned long mElapsed)
     alturabloque = alturab().c_str();
   }
   hasChangedScreen = false;
-  // Create background sprite to print data at once
-  createBackgroundSprite(270, 36);
-  // Print background screen
-  background.pushImage(0, -130, minerClockWidth, minerClockHeight, minerClockScreen);
-  // Hashrate
-  render.setFontSize(22);
-  render.setFontColor(TFT_BLACK);
-  render.rdrawString(mineria.currentHashRate.c_str(), 95, 0, TFT_BLACK);
-  // Print BlockHeight
-  render.setFontSize(18);
-  render.rdrawString(alturabloque.c_str(), 254, 9, TFT_BLACK);
-  // Push prepared background to screen
-  background.pushSprite(0, 130);
-  // Delete sprite to free the memory heap
-  background.deleteSprite();
-  createBackgroundSprite(169, 105);
-  // Print background screen
-  background.pushImage(-130, -3, minerClockWidth, minerClockHeight, minerClockScreen);
-  // Print BTC Price
-  background.setFreeFont(FSSB9);
-  background.setTextSize(1);
-  background.setTextDatum(TL_DATUM);
-  background.setTextColor(TFT_BLACK);
-  background.drawString(prebitco, 202 - 130, 0, GFXFF);
-  // Print Hour
-  background.setFreeFont(FF23);
-  background.setTextSize(1);
-  background.setTextColor(TFT_WHITE);
-  background.drawString(horaFormateada, 15, 39, GFXFF);
-  background.drawString(fechaFormateada, -1, 77, GFXFF);
-  // Push prepared background to screen
-  background.pushSprite(130, 3);
-  // Delete sprite to free the memory heap
-  background.deleteSprite();
-  Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
-                mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
-  cuentita++;
-  if (cuentita == 15)
-  {
-    ajustarZonaHoraria();
-    obtenerLocYTemp();
-    obtenerVariacionesBTC(variacion1dia, variacion1semana);
-  }
-  int X_INICIO = 124;
-  int X_FINAL = 312;
-  int Y_POS = 117;
-  int longitud_total = X_FINAL - X_INICIO;
-  int longitud_pintada = (longitud_total * (segundosDelAno / 60)) / (segundosTotalesDelAno / 60);
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 4, TFT_DARKGREY);
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_pintada, 4, colors[colorI]);
-  X_INICIO = 124, X_FINAL = 312, Y_POS = 32;
-  longitud_total = X_FINAL - X_INICIO;
-  longitud_pintada = (longitud_total * segundos) / 59;
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 4, TFT_DARKGREY);
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_pintada, 4, colors[colorI]);
+
+  campo(F_RELOJ, 0, 130, 96, 30, mineria.currentHashRate.c_str(), cache[K_HASH], 22, TFT_BLACK, M8_DER);
+  campo(F_RELOJ, 170, 139, 85, 22, alturabloque.c_str(), cache[K_ALTURA], 18, TFT_BLACK, M8_DER);
+  campoLibre(F_RELOJ, 202, 3, 97, 24, prebitco.c_str(), cache[K_PRECIO], FSSB9, TFT_BLACK);
+  campoLibre(F_RELOJ, 145, 42, 154, 33, horaFormateada, cache[K_HORA], FF23, TFT_WHITE);
+  campoLibre(F_RELOJ, 129, 80, 170, 27, fechaFormateada, cache[K_FECHA], FF23, TFT_WHITE);
+
+  tft.startWrite();
+  barraGruesa(124, 312, 117, (long)(312 - 124) * (segundosDelAno / 60) / (segundosTotalesDelAno / 60), ant[0]);
+  barraGruesa(124, 312, 32, (long)(312 - 124) * segundos / 59, ant[1]);
+  tft.endWrite();
+
+  logSerie(epoch);
+  tareasPeriodicas();
   manejandoLeds(mineria.currentHashRate.toFloat());
 #ifdef DEBUG_MEMORY
-  // Print heap
   printheap();
 #endif
 }
@@ -5641,21 +5717,35 @@ void tDisplay_m8axScreenMegaNerd(unsigned long mElapsed)
 #endif
 }
 
+enum
+{
+  B_HASH,
+  B_ALTURA,
+  B_FECHA,
+  B_PRECIO,
+  B_HORA,
+  N_CAMPOS_B
+};
+
 void esp32_2432S028R_BTCprice(unsigned long mElapsed)
 {
+  static Cache cache[N_CAMPOS_B];
+  static int ant[2] = {-1, -1};
+
   mineria = getMiningData(mElapsed);
-  unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
-  uint32_t epoch = (uint32_t)epochTime;                // Epoch sin signo ( aguanta hasta 2106 )
+
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
   struct tm timeinfo_buf;
-  m8axGmtime((uint32_t)epoch, &timeinfo_buf);
-  struct tm *timeinfo = &timeinfo_buf; // Convertir a estructura de fecha y hora
-  int dia = timeinfo->tm_mday;         // Día del mes (1 a 31)
-  int mes = timeinfo->tm_mon + 1;      // Mes (0 a 11) -> +1
-  int anio = timeinfo->tm_year + 1900; // Año desde 1900
-  int hora = timeinfo->tm_hour;        // Hora
-  int minuto = timeinfo->tm_min;       // Minutos
-  int segundo = timeinfo->tm_sec;      // Segundos
+  m8axGmtime(epoch, &timeinfo_buf);
+  struct tm *timeinfo = &timeinfo_buf;
+  int dia = timeinfo->tm_mday;
+  int mes = timeinfo->tm_mon + 1;
+  int anio = timeinfo->tm_year + 1900;
+  int hora = timeinfo->tm_hour;
+  int minuto = timeinfo->tm_min;
+  int segundo = timeinfo->tm_sec;
   int segundosDelDia = hora * 3600 + minuto * 60 + segundo;
+
   detectar2 = 0;
   tft.setTextFont(1);
   tft.setTextSize(1);
@@ -5670,78 +5760,36 @@ void esp32_2432S028R_BTCprice(unsigned long mElapsed)
     prebitco = preciob().c_str();
     alturabloque = alturab().c_str();
   }
-  // Formatear la hora
-  char hora_formateada[9]; // "HH:MM:SS" + null
+
+  char hora_formateada[9];
   snprintf(hora_formateada, sizeof(hora_formateada), "%02d:%02d:%02d", hora, minuto, segundo);
-  // Formatear fecha dd/mm/aaaa
-  char fecha[11]; // "dd/mm/aaaa" + null terminator
-  sprintf(fecha, "%02d/%02d/%04d", dia, mes, anio);
+  char fecha[11];
+  snprintf(fecha, sizeof(fecha), "%02d/%02d/%04d", dia, mes, anio);
+
   if (hasChangedScreen)
+  {
     tft.pushImage(0, 0, priceScreenWidth, priceScreenHeight, priceScreen);
+    INVALIDAR(cache, N_CAMPOS_B);
+    ant[0] = ant[1] = -1;
+  }
   printPoolData();
   hasChangedScreen = false;
-  // Create background sprite to print data at once
-  createBackgroundSprite(270, 36);
-  // Print background screen
-  background.pushImage(0, -130, priceScreenWidth, priceScreenHeight, priceScreen);
-  // Hashrate
-  render.setFontSize(23);
-  render.setFontColor(TFT_BLACK);
-  render.rdrawString(mineria.currentHashRate.c_str(), 95, 0, TFT_BLACK);
-  // Print BlockHeight
-  render.setFontSize(18);
-  render.rdrawString(alturabloque.c_str(), 254, 9, TFT_WHITE);
-  // Push prepared background to screen
-  background.pushSprite(0, 130);
-  // Delete sprite to free the memory heap
-  background.deleteSprite();
-  createBackgroundSprite(169, 105);
-  // Print background screen
-  background.pushImage(-130, -3, priceScreenWidth, priceScreenHeight, priceScreen);
-  // Print Hour
-  background.setFreeFont(FSSB9);
-  background.setTextSize(1);
-  background.setTextDatum(TL_DATUM);
-  background.setTextColor(TFT_BLACK);
-  background.drawString(fecha, 202 - 147, 0, GFXFF);
-  // Print BTC Price
-  background.setFreeFont(FF23);
-  background.setTextDatum(TL_DATUM);
-  background.setTextColor(TFT_WHITE);
-  background.drawString(prebitco, 0, 40, GFXFF);
-  background.setTextDatum(TL_DATUM);
-  background.setTextColor(TFT_WHITE);
-  background.drawString(hora_formateada, 0, 78, GFXFF);
-  // Push prepared background to screen
-  background.pushSprite(130, 3);
-  // Delete sprite to free the memory heap
-  background.deleteSprite();
-  Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
-                mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
-  cuentita++;
-  if (cuentita == 15)
-  {
-    ajustarZonaHoraria();
-    obtenerLocYTemp();
-    obtenerVariacionesBTC(variacion1dia, variacion1semana);
-  }
-  int X_INICIO = 124;
-  int X_FINAL = 312;
-  int Y_POS = 117;
-  int longitud_total = X_FINAL - X_INICIO;
-  int longitud_pintada = (longitud_total * segundosDelDia) / 86400;
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 4, TFT_DARKGREY);
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_pintada, 4, colors[colorI]);
-  X_INICIO = 124, X_FINAL = 312, Y_POS = 32;
-  longitud_total = X_FINAL - X_INICIO;
-  longitud_pintada = (longitud_total * segundo) / 59;
-  colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 4, TFT_DARKGREY);
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_pintada, 4, colors[colorI]);
+
+  campo(F_PRECIO, 0, 130, 96, 30, mineria.currentHashRate.c_str(), cache[B_HASH], 23, TFT_BLACK, M8_DER);
+  campo(F_PRECIO, 170, 139, 85, 22, alturabloque.c_str(), cache[B_ALTURA], 18, TFT_WHITE, M8_DER);
+  campoLibre(F_PRECIO, 185, 3, 114, 24, fecha, cache[B_FECHA], FSSB9, TFT_BLACK);
+  campoLibre(F_PRECIO, 130, 43, 169, 36, prebitco.c_str(), cache[B_PRECIO], FF23, TFT_WHITE);
+  campoLibre(F_PRECIO, 130, 81, 169, 27, hora_formateada, cache[B_HORA], FF23, TFT_WHITE);
+
+  tft.startWrite();
+  barraGruesa(124, 312, 117, (long)(312 - 124) * segundosDelDia / 86400, ant[0]);
+  barraGruesa(124, 312, 32, (long)(312 - 124) * segundo / 59, ant[1]);
+  tft.endWrite();
+
+  logSerie(epoch);
+  tareasPeriodicas();
   manejandoLeds(mineria.currentHashRate.toFloat());
 #ifdef DEBUG_MEMORY
-  // Print heap
   printheap();
 #endif
 }
@@ -25567,6 +25615,484 @@ void esp32_2432S028R_NotasScreen(unsigned long mElapsed)
   }
 }
 
+/****************************************************************************************************************
+ *
+ *   Descripción: HALVING + FUEGOS ARTIFICIALES - Pantalla 45 para ESP32_2432S028R
+ *   ------------------------------------------------------------------------------
+ *
+ *   Arriba: cuenta atrás del próximo halving de Bitcoin ( bloque actual, bloques que faltan, días, fecha
+ *   estimada, premio actual y premio después del halving ) con una barra de progreso del ciclo de 210.000 bloques.
+ *
+ *   Abajo: un cielo con fuegos artificiales ( explosión normal, anillo y CORAZÓN ).
+ *     - Cada SHARE nuevo que envía tu minero lanza 3 cohetes y un destello de LED.
+ *     - Cada BLOQUE VÁLIDO nuevo lanza una tanda de 12 cohetes ( con corazones ).
+ *     - Si no pasa nada, sale un cohete suelto cada 1-3 segundos.
+ *
+ *   Memoria: no usa heap. Solo ~2 KB de RAM estática ( las partículas ), nada de sprites.
+ *
+ *   Para activarla:
+ *     1) Pegar este bloque justo antes del array esp32_2432S028RCyclicScreens[].
+ *     2) Añadir esp32_2432S028R_HalvingScreen al FINAL de ese array ( será la 45, posición 44 ).
+ *     3) Añadir al final de WEB_PANT[]  ( ojo con la coma de la línea anterior ):
+ *          "Halving - Cuenta Atrás Del Halving Y Fuegos Artificiales Con Cada Share"
+ *
+ *   VERSIÓN PA / NO PA: es el mismo código. Solo cambia la línea M45_AUTO de abajo:
+ *     1 = versión PA ( con cambio automático de pantalla cada minuto )
+ *     0 = versión no PA ( sin esa parte )
+ *
+ ****************************************************************************************************************/
+
+#define M45_AUTO 1 // <<< 1 = PA, 0 = no PA
+
+#define M45_SLICE_MS 5000
+#define M45_CIELO_Y0 74  // el cielo empieza aquí
+#define M45_CIELO_Y1 148 // y acaba aquí ( el HUD de abajo empieza en 153 )
+#define M45_MAX_PART 90
+#define M45_MAX_COH 4
+#define M45_FRAME_MS 25
+#define M45_L 48
+#define M45_HALVING 210000L
+
+struct M45Part
+{
+  float x, y, vx, vy;
+  uint8_t vida; // 0 = libre
+  uint16_t col;
+};
+
+struct M45Cohete
+{
+  float x, y, vy;
+  int16_t objetivoY;
+  uint16_t col;
+  uint8_t forma; // 0 = explosión, 1 = anillo, 2 = corazón
+  bool activo;
+};
+
+static M45Part m45P[M45_MAX_PART];
+static M45Cohete m45C[M45_MAX_COH];
+static bool m45Init = false;
+
+static const uint16_t M45_PAL[] = {TFT_RED, TFT_GREEN, TFT_YELLOW, TFT_CYAN, TFT_MAGENTA, TFT_ORANGE, TFT_WHITE, TFT_GOLD, TFT_SKYBLUE, TFT_PINK};
+#define M45_NPAL ((int)(sizeof(M45_PAL) / sizeof(M45_PAL[0])))
+
+static float m45Rnd()
+{
+  return (esp_random() & 0xFFFF) / 65535.0f;
+}
+
+// Oscurece un color RGB565: v = 255 igual, v = 0 negro
+static uint16_t m45Fade(uint16_t c, uint8_t v)
+{
+  uint16_t r = (((c >> 11) & 31) * v) >> 8;
+  uint16_t g = (((c >> 5) & 63) * v) >> 8;
+  uint16_t b = ((c & 31) * v) >> 8;
+  return (r << 11) | (g << 5) | b;
+}
+
+static bool m45Lanzar(uint8_t forma, uint16_t col)
+{
+  for (int i = 0; i < M45_MAX_COH; i++)
+  {
+    if (!m45C[i].activo)
+    {
+      M45Cohete &c = m45C[i];
+      c.x = 40 + m45Rnd() * 240;
+      c.y = M45_CIELO_Y1 - 6;
+      c.vy = -(1.8f + m45Rnd() * 0.6f);
+      c.objetivoY = 104 + (int)(m45Rnd() * 16);
+      c.col = col;
+      c.forma = forma;
+      c.activo = true;
+      return true;
+    }
+  }
+  return false;
+}
+
+static void m45Explotar(float x, float y, uint16_t col, uint8_t forma)
+{
+  int n = (forma == 0) ? 34 : 30;
+  for (int k = 0; k < n; k++)
+  {
+    int j = -1;
+    for (int i = 0; i < M45_MAX_PART; i++)
+    {
+      if (m45P[i].vida == 0)
+      {
+        j = i;
+        break;
+      }
+    }
+    if (j < 0)
+      return;
+
+    float ang = k * 6.2831853f / n;
+    float vx, vy;
+    uint16_t pc = col;
+    if (forma == 0) // explosión: velocidades al azar
+    {
+      float v = 0.4f + m45Rnd() * 1.0f;
+      float a = m45Rnd() * 6.2831853f;
+      vx = cosf(a) * v;
+      vy = sinf(a) * v;
+    }
+    else if (forma == 1) // anillo: todas igual, alternando con blanco
+    {
+      vx = cosf(ang) * 1.2f;
+      vy = sinf(ang) * 1.2f;
+      if (k & 1)
+        pc = TFT_WHITE;
+    }
+    else // corazón
+    {
+      float s = sinf(ang);
+      float hx = 16.0f * s * s * s;
+      float hy = -(13.0f * cosf(ang) - 5.0f * cosf(2 * ang) - 2.0f * cosf(3 * ang) - cosf(4 * ang));
+      vx = hx * 0.07f;
+      vy = hy * 0.07f;
+    }
+    m45P[j].x = x;
+    m45P[j].y = y;
+    m45P[j].vx = vx;
+    m45P[j].vy = vy;
+    m45P[j].vida = 255;
+    m45P[j].col = pc;
+  }
+}
+
+// Un fotograma: borra, mueve y pinta. Devuelve true si algún cohete ha explotado en este fotograma.
+static bool m45Paso()
+{
+  bool exploto = false;
+  tft.startWrite();
+
+  // ---- Cohetes ----
+  for (int i = 0; i < M45_MAX_COH; i++)
+  {
+    M45Cohete &c = m45C[i];
+    if (!c.activo)
+      continue;
+    tft.fillRect((int)c.x, (int)c.y, 2, 8, TFT_BLACK);
+    c.y += c.vy;
+    if (c.y <= c.objetivoY)
+    {
+      m45Explotar(c.x, c.y, c.col, c.forma);
+      c.activo = false;
+      exploto = true;
+      continue;
+    }
+    tft.fillRect((int)c.x, (int)c.y, 2, 3, TFT_WHITE);
+    tft.fillRect((int)c.x, (int)c.y + 4, 2, 2, m45Fade(c.col, 140));
+  }
+
+  // ---- Partículas ----
+  for (int i = 0; i < M45_MAX_PART; i++)
+  {
+    M45Part &p = m45P[i];
+    if (p.vida == 0)
+      continue;
+    tft.fillRect((int)p.x, (int)p.y, 2, 2, TFT_BLACK);
+    p.vx *= 0.96f;
+    p.vy = p.vy * 0.96f + 0.025f;
+    p.x += p.vx;
+    p.y += p.vy;
+    if (p.vida <= 3 || p.x < 0 || p.x > 317 || p.y < M45_CIELO_Y0 || p.y > M45_CIELO_Y1 - 2)
+    {
+      p.vida = 0;
+      continue;
+    }
+    p.vida -= 3;
+    uint16_t col = m45Fade(p.col, p.vida);
+    if (p.vida > 110)
+      tft.fillRect((int)p.x, (int)p.y, 2, 2, col);
+    else
+      tft.drawPixel((int)p.x, (int)p.y, col);
+  }
+
+  tft.endWrite();
+  return exploto;
+}
+
+static void m45Texto(int y, int tam, uint16_t col, const char *txt, char *ultimo)
+{
+  if (strncmp(ultimo, txt, M45_L - 1) == 0)
+    return;
+  strlcpy(ultimo, txt, M45_L);
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(tam);
+  tft.setTextColor(col, TFT_BLACK);
+  tft.setTextPadding(320);
+  tft.setTextDatum(TC_DATUM);
+  tft.drawString(txt, 160, y);
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+}
+
+static void m45Barra(int p, int &ant)
+{
+  if (p < 0)
+    p = 0;
+  if (p > 310)
+    p = 310;
+  if (p == ant)
+    return;
+  ant = p;
+  tft.drawRect(4, 60, 312, 9, TFT_WHITE);
+  if (p > 0)
+    tft.fillRect(5, 61, p, 7, TFT_GOLD);
+  tft.fillRect(5 + p, 61, 310 - p, 7, TFT_DARKGREY);
+}
+
+void esp32_2432S028R_HalvingScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed);
+  Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
+                mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
+
+  static char ult1[M45_L], ult2[M45_L], ult3[M45_L], ult4[M45_L];
+  static char shAnt[16], vaAnt[16];
+  static int barAnt = -1;
+  static unsigned long ultAltura = 0;
+  static int pend = 0;
+  static uint8_t pendForma = 0;
+  static unsigned long ultPend = 0;
+  static unsigned long proxAmbiente = 0;
+
+  bool redraw = hasChangedScreen;
+  if (!m45Init)
+  {
+    m45Init = true;
+    redraw = true;
+  }
+
+  if (redraw)
+  {
+    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
+    memset(m45P, 0, sizeof(m45P));
+    memset(m45C, 0, sizeof(m45C));
+    ult1[0] = ult2[0] = ult3[0] = ult4[0] = 1;
+    ult1[1] = ult2[1] = ult3[1] = ult4[1] = 0;
+    barAnt = -1;
+    pend = 0;
+    // Para que no salgan fuegos por los shares que ya había al entrar
+    snprintf(shAnt, sizeof(shAnt), "%s", mineria.completedShares.c_str());
+    snprintf(vaAnt, sizeof(vaAnt), "%s", mineria.valids.c_str());
+  }
+  printPoolData(); // pie de las criptos ( solo se repinta cuando toca )
+  hasChangedScreen = false;
+
+  // La altura de bloque: si no la tenemos, la pedimos; luego, cada 5 minutos
+  if (alturabloque.toInt() <= 0 || (millis() - ultAltura > 300000UL))
+  {
+    String nueva = alturab();
+    if (nueva.toInt() > 0)
+      alturabloque = nueva;
+    ultAltura = millis();
+  }
+
+  unsigned long start = millis();
+  unsigned long lastSec = 0;
+  unsigned long lastFrame = 0;
+  unsigned long lastTouchChk = 0;
+  unsigned long ledApagarEn = 0;
+  pongLeds(false);
+
+  while (millis() - start < M45_SLICE_MS)
+  {
+    unsigned long now = millis();
+
+    // ---- Tactil ( misma logica que esp32_2432S028R_DoLedStuff ) ----
+    if (now - lastTouchChk >= 40 && now - previousTouchMillis >= 500)
+    {
+      lastTouchChk = now;
+      int16_t t_x, t_y;
+      if (touch.getXY(t_x, t_y))
+      {
+        previousTouchMillis = now;
+#if M45_AUTO
+        autoPantallas = false;
+#endif
+        bloqueAvisoActivo = false;
+        if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
+        {
+          bottomScreenBlue ^= true;
+          hasChangedScreen = true;
+        }
+        else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
+        {
+          esp32_2432S028R_AlternateScreenState();
+        }
+        else if (t_x > 160)
+        {
+          currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+        }
+        else
+        {
+          currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->current_cyclic_screen - 1;
+          if (currentDisplayDriver->current_cyclic_screen < 0)
+            currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->num_cyclic_screens - 1;
+        }
+        break;
+      }
+    }
+
+#if M45_AUTO
+    // Cambio automático cada 1 minuto
+    if (autoPantallas && millis() - lastAutoChange >= 60000UL)
+    {
+      currentDisplayDriver->current_cyclic_screen =
+          (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+      lastAutoChange = millis();
+      break;
+    }
+#endif
+
+    if (ledApagarEn && m8axPlazoVencido(now, ledApagarEn))
+    {
+      pongLeds(false);
+      ledApagarEn = 0;
+    }
+
+    // ---- Cada segundo: minería, eventos y textos ----
+    if (lastSec == 0 || now - lastSec >= 1000)
+    {
+      lastSec = now;
+      mineria = getMiningData(mElapsed);
+
+      char shAct[16], vaAct[16];
+      snprintf(shAct, sizeof(shAct), "%s", mineria.completedShares.c_str());
+      snprintf(vaAct, sizeof(vaAct), "%s", mineria.valids.c_str());
+      if (strcmp(vaAct, vaAnt) != 0)
+      {
+        strcpy(vaAnt, vaAct);
+        strcpy(shAnt, shAct);
+        pend += 12; // ¡BLOQUE VÁLIDO!
+        pendForma = 2;
+      }
+      else if (strcmp(shAct, shAnt) != 0)
+      {
+        strcpy(shAnt, shAct);
+        pend += 3; // share nuevo
+        pendForma = 255;
+      }
+
+      char t1[M45_L], t2[M45_L], t3[M45_L], t4[M45_L], izq[24], der[24];
+      long altura = alturabloque.toInt();
+      int px = 0;
+      if (altura > 0)
+      {
+        long hechos = altura % M45_HALVING;
+        long faltan = M45_HALVING - hechos;
+        long dias = faltan / 144; // ~144 bloques al día
+        float pct = hechos * 100.0f / M45_HALVING;
+        int epocas = (int)(altura / M45_HALVING);
+        float premio = 50.0f;
+        for (int i = 0; i < epocas && i < 33; i++)
+          premio /= 2;
+
+        uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+        struct tm th;
+        m8axGmtime(epoch + (uint32_t)faltan * 600UL, &th);
+
+        snprintf(t2, sizeof(t2), "Bloque %ld", altura);
+        snprintf(t3, sizeof(t3), "Faltan %ld Bloques - %ld Dias", faltan, dias);
+        snprintf(t4, sizeof(t4), "Halving: %02d/%02d/%04d | %g > %g BTC", th.tm_mday, th.tm_mon + 1, th.tm_year + 1900, premio, premio / 2);
+        snprintf(izq, sizeof(izq), "HALVING %.1f%%", pct);
+        px = (int)(pct * 310.0f / 100.0f);
+      }
+      else
+      {
+        snprintf(t2, sizeof(t2), "Bloque ---");
+        snprintf(t3, sizeof(t3), "Esperando La Altura De Bloque...");
+        t4[0] = ' ';
+        t4[1] = 0;
+        snprintf(izq, sizeof(izq), "HALVING --");
+      }
+      snprintf(t1, sizeof(t1), "HALVING BITCOIN");
+      snprintf(der, sizeof(der), "%s KH/s", mineria.currentHashRate.c_str());
+
+      m45Texto(2, 2, TFT_GOLD, t1, ult1);
+      m45Texto(21, 2, TFT_WHITE, t2, ult2);
+      m45Texto(39, 1, TFT_CYAN, t3, ult3);
+      m45Texto(50, 1, TFT_ORANGE, t4, ult4);
+      m45Barra(px, barAnt);
+
+      static char hudIzq[24] = "", hudDer[24] = "";
+      if (redraw || strcmp(izq, hudIzq) != 0 || strcmp(der, hudDer) != 0)
+      {
+        lifeDrawHud(izq, der);
+        strcpy(hudIzq, izq);
+        strcpy(hudDer, der);
+        redraw = false;
+      }
+    }
+
+    // ---- Fuegos: lanzamientos ----
+    if (now - lastFrame >= M45_FRAME_MS)
+    {
+      lastFrame = now;
+
+      if (pend > 0)
+      {
+        if (now - ultPend >= 220)
+        {
+          uint8_t f = (pendForma == 255) ? (esp_random() % 3) : pendForma;
+          if (f == 2 && pendForma == 255)
+            f = 1; // en los shares sueltos el corazón se reserva para los bloques
+          uint16_t col = (f == 2) ? ((esp_random() & 1) ? TFT_RED : TFT_PINK) : M45_PAL[esp_random() % M45_NPAL];
+          if (m45Lanzar(f, col))
+          {
+            pend--;
+            ultPend = now;
+          }
+        }
+      }
+      else if (m8axPlazoVencido(now, proxAmbiente))
+      {
+        uint8_t r = esp_random() % 10;
+        uint8_t f = (r < 5) ? 0 : ((r < 8) ? 1 : 2);
+        uint16_t col = (f == 2) ? ((esp_random() & 1) ? TFT_RED : TFT_PINK) : M45_PAL[esp_random() % M45_NPAL];
+        m45Lanzar(f, col);
+        proxAmbiente = now + 1200 + (esp_random() % 1800);
+      }
+
+      if (m45Paso())
+      {
+        pongLeds(false);
+        switch (esp_random() % 3)
+        {
+        case 0:
+          digitalWrite(LED_PIN, LOW);
+          break;
+        case 1:
+          digitalWrite(LED_PIN_G, LOW);
+          break;
+        default:
+          digitalWrite(LED_PIN_B, LOW);
+          break;
+        }
+        ledApagarEn = now + 60;
+      }
+    }
+
+    webAtender();
+    delay(10);
+  }
+
+  pongLeds(false); // por si salimos con los LEDs encendidos
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+
+  cuentita++;
+  if (cuentita == 15)
+  {
+    ajustarZonaHoraria(), obtenerLocYTemp();
+    obtenerVariacionesBTC(variacion1dia, variacion1semana);
+  }
+}
+
 void analiCadaSegundo(unsigned long frame)
 {
   unsigned long epochTime = timeClient.getEpochTime(); // Obtener segundos desde 1970
@@ -25844,8 +26370,7 @@ void analiCadaSegundo(unsigned long frame)
 
   if (sdColaN && !sdSinTarjeta && millis() - sdColaUltimo >= 60000UL) // tarjeta puesta: cada minuto. Ranura vacía: se prueba una vez en cada ciclo de Telegram
   {
-    sdColaUltimo = millis();
-    sdVuelcaCola();
+    sdColaUltimo = millis(), sdVuelcaCola();
   }
 }
 
@@ -25958,7 +26483,7 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
   }
 }
 
-CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4};
+CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_HalvingScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4};
 
 DisplayDriver esp32_2432S028RDriver = {
     esp32_2432S028R_Init,
