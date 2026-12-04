@@ -47,7 +47,7 @@
  *
  *                              PARA MÁS INFORMACIÓN LEER PDF
  *
- *                     Tmp. De Programación 30H - 13085 Líneas De Código
+ *                     Tmp. De Programación 30H - 13090 Líneas De Código
  *                     -------------------------------------------------
  *
  ********************************************************************************************/
@@ -102,6 +102,7 @@ struct moonData_t
 
 extern TSettings Settings;
 extern nvMemory nvMem;
+void saveStat();
 
 // ===================================================================================================
 //  M8AX - FIX AÑO 2038
@@ -8377,9 +8378,6 @@ void tDisplay_Ajedrez(unsigned long mElapsed)
   tft.setTextPadding(0);
   tft.setTextDatum(TL_DATUM);
   ch.ultLlamada = millis();
-
-  // El driver cambia de pantalla por su cuenta: no sabemos si volveremos, asi que se devuelve la RAM siempre
-  chMemLibera();
 }
 
 /****************************************************************************************************************
@@ -12828,6 +12826,9 @@ void analiCadaSegundo(unsigned long frame)
     fhM = NULL;
   }
 
+  if (chMem && millis() - ch.ultLlamada > 5000)
+    chMemLibera();
+
   if (startTime > 0 && uncontadormas > 50)
   {
     int temp = mineria.temp.toInt();
@@ -12859,11 +12860,17 @@ void analiCadaSegundo(unsigned long frame)
       alertatemp++;
     }
 
-    if (ContadorEspecial % 30 == 0 && temp > 80)
+    if (ContadorEspecial % 30 == 0)
     {
-      Serial.println("M8AX - ¡ Temperatura Muy Alta ! 80°C Superados. Entrando En Deep Sleep Por 10 Minutos, Para Enfriar La CPU...");
-      esp_sleep_enable_timer_wakeup(600e6);
-      esp_deep_sleep_start();
+      static int calientes = 0;
+      calientes = (temp > 80) ? calientes + 1 : 0;
+      if (calientes >= 3)
+      {
+        Serial.println("M8AX - ¡ Temperatura Muy Alta ! 80°C Superados. Entrando En Deep Sleep Por 10 Minutos, Para Enfriar La CPU...");
+        saveStat();
+        esp_sleep_enable_timer_wakeup(600e6);
+        esp_deep_sleep_start();
+      }
     }
   }
 
@@ -12982,12 +12989,10 @@ void analiCadaSegundo(unsigned long frame)
     ContadorEspecial = correccion = 0;
     tft.fillScreen(TFT_BLACK);
     tft.setTextColor(colors[colorIndex]);
-    tft.setTextSize(3);
-    tft.setCursor(0, 0);
+    tft.setTextSize(3), tft.setCursor(0, 0);
     const char *mensaje1 = (rndnumero % 2 == 0) ? "La Esperanza Es\nLo Ultimo Que\nSe Pierde...\nLo Conseguiremos!\n\n     VAMOS !" : "Hope Is The Last\nThing To Lose, We\nWill Achieve It!\n\n    COME ON !";
     tft.println(mensaje1);
-    tft.setTextSize(1);
-    tft.println("");
+    tft.setTextSize(1), tft.println("");
     tft.setTextSize(2), tft.setTextColor(TFT_WHITE);
     tft.println("     ... By M8AX ..."), delay(3000);
   }

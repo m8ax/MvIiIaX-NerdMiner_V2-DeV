@@ -92,7 +92,7 @@
  *
  *                                 HASHRATE - 380 / 390 KH/S
  *
- *                     Tmp. De Programación 27H - 25290 Líneas De Código
+ *                     Tmp. De Programación 29H - 26000 Líneas De Código
  *                     -------------------------------------------------
  *
  ****************************************************************************************************************/
@@ -2627,6 +2627,20 @@ static const char WEB_CSS[] PROGMEM =
     ".then(function(t){document.getElementById('lz').textContent=t=='ON'?'Apagar Pantalla':'Encender Pantalla'})"
     ".catch(function(){alert('Error')});"
     "return false}"
+    "function pq(){"
+    "fetch('/p',{method:'POST'})"
+    ".then(function(r){return r.text()})"
+    ".then(function(t){document.getElementById('pq').textContent=t=='ON'?'Parar Parpadeo':'Parpadear 60 s'})"
+    ".catch(function(){alert('Error')});"
+    "return false}"
+    "function st(){"
+    "var z=document.getElementById('lz'),q=document.getElementById('pq');if(!z||!q)return;"
+    "fetch('/e').then(function(r){return r.text()}).then(function(t){"
+    "var a=t.split(',');"
+    "z.textContent=a[0]=='1'?'Apagar Pantalla':'Encender Pantalla';"
+    "q.textContent=a[1]=='1'?'Parar Parpadeo':'Parpadear 60 s'"
+    "}).catch(function(){})}"
+    "setInterval(st,3000);"
 
     /* NODOS ANIMADOS */
     "(()=>{"
@@ -2682,50 +2696,74 @@ static void webEnv(const char *s) { web.sendContent(s, strlen(s)); }
 
 void esp32_2432S028R_AlternateScreenState(void); // se define mas abajo
 
+static bool m8axPantallaOn = true;
+static bool m8axParp = false, m8axParpFase = false;
+static unsigned long m8axParpIni = 0, m8axParpUlt = 0;
+
+static void m8axParpadeoTick()
+{
+  if (!m8axParp)
+    return;
+  const unsigned long ahora = millis();
+  if (ahora - m8axParpIni >= 60000UL)
+  {
+    m8axParp = false;
+    ledcWrite(0, m8axPantallaOn ? Settings.Brightness : 0);
+    return;
+  }
+  if (ahora - m8axParpUlt >= 300UL)
+  {
+    m8axParpUlt = ahora;
+    m8axParpFase = !m8axParpFase;
+    ledcWrite(0, m8axParpFase ? Settings.Brightness : 0);
+  }
+}
+
 static const char *const WEB_PANT[] = {
     "Minero - Pantalla Principal: Hashrate, Pool Y Datos De Minado",                       // 0  MinerScreen
     "Precio BTC - Precio En Grande, Altura De Bloque, Hashrate Y Fecha",                   // 1  BTCprice
     "Reloj - Hora Y Fecha",                                                                // 2  ClockScreen
     "Tiempo - Temperatura, Humedad, Presión, Viento, Lluvia, UV Y Previsión",              // 3  WeatherScreen
-    "ECG Hashrate - Electro Con Los Últimos 30 Min De Hashrate",                           // 4  ECGScreen
-    "Gran Hash - Hora, Fecha, Precio BTC A 1 Día Y 1 Semana Y Barra De Hash/s",            // 5  granHash
-    "Hash Gigante - Hashrate En Números Gigantes Con Barra De Criptos",                    // 6  hashGigante
-    "Reloj Rico / No Rico - Hora, Fecha, KH/s, Bloques Válidos Y Barras De KH/s Y 24 H",   // 7  RelojDeNumeros
-    "Frases Bitcoin - Frases Aleatorias Sobre Bitcoin",                                    // 8  m8axScreen7
-    "Datos Del Minero - KH/s, WiFi, Ciudad, Temperatura Y Enlaces",                        // 9  m8axScreen1
-    "Calendario - Calendario Del Mes Con La Hora En Dígitos",                              // 10 m8axScreen2
-    "Factorización Nerd - Factorizando Números Y Datos Nerd ( GH/Día, GOPS, MOPS, TOPS )", // 11 MegaNerd
-    "Noticias - Noticias Numeradas Con Hora, Fecha, KH/s, Temperatura Y Rico / No Rico",   // 12 m8axScreen5
-    "Frases - Frases Numeradas Con Fecha, KH/s, Temperatura Y Rico / No Rico",             // 13 m8axScreen6
-    "Banner M8AX - Banner Animado ( Necesita RAM Libre )",                                 // 14 BannerScreen
-    "Primos - Cálculo De Números Primos",                                                  // 15 Primos
-    "Cifras - Juego De Cifras Que Se Resuelve Solo En Bucle",                              // 16 Cifras
-    "Hanoi - Torres De Hanoi Resolviéndose Solas",                                         // 17 Hanoi
-    "Tetris - Tetris Jugado Por La CPU",                                                   // 18 Tetris
-    "Ajedrez - Partida De Ajedrez Entre Dos CPU",                                          // 19 Ajedrez
-    "Galaxian - Galaxian Jugado Por La CPU",                                               // 20 Galaxian
-    "Nemesis - Matamarcianos Estilo Gradius",                                              // 21 Nemesis
-    "Asteroides - Asteroides Jugado Por La CPU",                                           // 22 Asteroides
-    "Pong - Pong Con Hashrate Y Hora",                                                     // 23 Pong
-    "Krakout - Rompeladrillos Estilo Arkanoid",                                            // 24 Krakout
-    "Snake - Snake Jugado Por La CPU",                                                     // 25 Snake
-    "Flappy Hash - Flappy Bird Con Tu Hashrate",                                           // 26 FlappyHash
-    "Doom - Demo 3D Estilo Doom",                                                          // 27 Doom
-    "Life - Juego De La Vida De Conway",                                                   // 28 Life
-    "Fractales - Mandelbrot, Julia, Burning Ship, Tricorn Y Newton",                       // 29 Fractal
-    "Fractal 3D - Fractales En 3D",                                                        // 30 Fractal3D
-    "Atractores - Atractores Extraños",                                                    // 31 Atractores
-    "Galaxias - Simulación De Galaxias",                                                   // 32 Galaxias
-    "Lluvia - Efecto De Lluvia Animada",                                                   // 33 Rain
-    "Acuario - Peces, Cangrejo Y Algas",                                                   // 34 Acuario
-    "Demoscene - Efectos Calculados Pixel A Pixel",                                        // 35 Demo
-    "Dado Y Moneda - El Dado Y La Moneda De La Suerte",                                    // 36 monedaYdado
-    "Notas - Bloc De Notas Con Teclado Táctil",                                            // 37 Notas
-    "Calculadora - Calculadora Táctil",                                                    // 38 Calc
-    "Simon - Juego De Memoria Simon",                                                      // 39 Simon
-    "Conecta 4 - El 4 En Raya Contra La CPU",                                              // 40 Conecta4
-    "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 41 m8axScreen3
-    "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal"};                            // 42 m8axScreen4
+    "Astronomía - Luna Dibujada, Fase, Salida Y Puesta, Distancia Y Todos Sus Datos",      // 4  AstroScreen
+    "ECG Hashrate - Electro Con Los Últimos 30 Min De Hashrate",                           // 5  ECGScreen
+    "Gran Hash - Hora, Fecha, Precio BTC A 1 Día Y 1 Semana Y Barra De Hash/s",            // 6  granHash
+    "Hash Gigante - Hashrate En Números Gigantes Con Barra De Criptos",                    // 7  hashGigante
+    "Reloj Rico / No Rico - Hora, Fecha, KH/s, Bloques Válidos Y Barras De KH/s Y 24 H",   // 8  RelojDeNumeros
+    "Frases Bitcoin - Frases Aleatorias Sobre Bitcoin",                                    // 9  m8axScreen7
+    "Datos Del Minero - KH/s, WiFi, Ciudad, Temperatura Y Enlaces",                        // 10 m8axScreen1
+    "Calendario - Calendario Del Mes Con La Hora En Dígitos",                              // 11 m8axScreen2
+    "Factorización Nerd - Factorizando Números Y Datos Nerd ( GH/Día, GOPS, MOPS, TOPS )", // 12 MegaNerd
+    "Noticias - Noticias Numeradas Con Hora, Fecha, KH/s, Temperatura Y Rico / No Rico",   // 13 m8axScreen5
+    "Frases - Frases Numeradas Con Fecha, KH/s, Temperatura Y Rico / No Rico",             // 14 m8axScreen6
+    "Banner M8AX - Banner Animado ( Necesita RAM Libre )",                                 // 15 BannerScreen
+    "Primos - Cálculo De Números Primos",                                                  // 16 Primos
+    "Cifras - Juego De Cifras Que Se Resuelve Solo En Bucle",                              // 17 Cifras
+    "Hanoi - Torres De Hanoi Resolviéndose Solas",                                         // 18 Hanoi
+    "Tetris - Tetris Jugado Por La CPU",                                                   // 19 Tetris
+    "Ajedrez - Partida De Ajedrez Entre Dos CPU",                                          // 20 Ajedrez
+    "Galaxian - Galaxian Jugado Por La CPU",                                               // 21 Galaxian
+    "Nemesis - Matamarcianos Estilo Gradius",                                              // 22 Nemesis
+    "Asteroides - Asteroides Jugado Por La CPU",                                           // 23 Asteroides
+    "Pong - Pong Con Hashrate Y Hora",                                                     // 24 Pong
+    "Krakout - Rompeladrillos Estilo Arkanoid",                                            // 25 Krakout
+    "Snake - Snake Jugado Por La CPU",                                                     // 26 Snake
+    "Flappy Hash - Flappy Bird Con Tu Hashrate",                                           // 27 FlappyHash
+    "Doom - Demo 3D Estilo Doom",                                                          // 28 Doom
+    "Life - Juego De La Vida De Conway",                                                   // 29 Life
+    "Fractales - Mandelbrot, Julia, Burning Ship, Tricorn Y Newton",                       // 30 Fractal
+    "Fractal 3D - Fractales En 3D",                                                        // 31 Fractal3D
+    "Atractores - Atractores Extraños",                                                    // 32 Atractores
+    "Galaxias - Simulación De Galaxias",                                                   // 33 Galaxias
+    "Lluvia - Efecto De Lluvia Animada",                                                   // 34 Rain
+    "Acuario - Peces, Cangrejo Y Algas",                                                   // 35 Acuario
+    "Demoscene - Efectos Calculados Pixel A Pixel",                                        // 36 Demo
+    "Dado Y Moneda - El Dado Y La Moneda De La Suerte",                                    // 37 monedaYdado
+    "Notas - Bloc De Notas Con Teclado Táctil",                                            // 38 Notas
+    "Calculadora - Calculadora Táctil",                                                    // 39 Calc
+    "Simon - Juego De Memoria Simon",                                                      // 40 Simon
+    "Conecta 4 - El 4 En Raya Contra La CPU",                                              // 41 Conecta4
+    "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 42 m8axScreen3
+    "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal"};                            // 43 m8axScreen4
 #define WEB_NPANT ((int)(sizeof(WEB_PANT) / sizeof(WEB_PANT[0])))
 
 static void webBarra()
@@ -2742,8 +2780,8 @@ static void webBarra()
       snprintf(l, sizeof(l), "<option value=%d%s>%02d - Pantalla %d</option>", i, i == act ? " selected" : "", i + 1, i + 1);
     webEnv(l);
   }
-  snprintf(l, sizeof(l), "</select><span class=b id=lz onclick='return lz()'>%s</span></div>",
-           ledcRead(0) > 0 ? "Apagar Pantalla" : "Encender Pantalla");
+  snprintf(l, sizeof(l), "</select><span class=b id=lz onclick='return lz()'>%s</span><span class=b id=pq onclick='return pq()'>%s</span></div>",
+           m8axPantallaOn ? "Apagar Pantalla" : "Encender Pantalla", m8axParp ? "Parar Parpadeo" : "Parpadear 60 s");
   webEnv(l);
 }
 
@@ -2765,7 +2803,35 @@ static void webPantallaLuz()
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
   esp32_2432S028R_AlternateScreenState();
-  web.send(200, "text/plain; charset=utf-8", ledcRead(0) > 0 ? "ON" : "OFF");
+  web.send(200, "text/plain; charset=utf-8", m8axPantallaOn ? "ON" : "OFF");
+}
+
+static void webParpadeo()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  if (m8axParp)
+  {
+    m8axParp = false;
+    ledcWrite(0, m8axPantallaOn ? Settings.Brightness : 0);
+  }
+  else
+  {
+    m8axParp = true;
+    m8axParpFase = false;
+    m8axParpIni = millis();
+    m8axParpUlt = 0;
+  }
+  web.send(200, "text/plain; charset=utf-8", m8axParp ? "ON" : "OFF");
+}
+
+static void webEstado()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  char r[4] = {m8axPantallaOn ? '1' : '0', ',', m8axParp ? '1' : '0', 0};
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "text/plain; charset=utf-8", r);
 }
 
 static void webNoEncontrado()
@@ -3205,6 +3271,7 @@ static void webReinicia()
 
 void webAtender()
 {
+  m8axParpadeoTick();
   if (ESP.getMaxAllocHeap() < WEB_RAM_MIN)
     return;
   static bool iniciado = false;
@@ -3219,6 +3286,8 @@ void webAtender()
     web.on("/r", HTTP_POST, webReinicia);
     web.on("/s", HTTP_POST, webPantalla);
     web.on("/l", HTTP_POST, webPantallaLuz);
+    web.on("/p", HTTP_POST, webParpadeo);
+    web.on("/e", webEstado);
     web.onNotFound(webNoEncontrado);
     web.begin();
     iniciado = true;
@@ -3533,15 +3602,15 @@ void esp32_2432S028R_Init(void)
 void esp32_2432S028R_AlternateScreenState(void)
 {
   Serial.println("M8AX - Cambiando Estado De Pantalla");
-  int screen_state_duty = ledcRead(0);
-  // Switching the duty cycle for the ledc channel, where the TFT_BL pin is attached.
-  if (screen_state_duty > 0)
+  if (m8axPantallaOn)
   {
     ledcWrite(0, 0);
+    m8axPantallaOn = false;
   }
   else
   {
     ledcWrite(0, Settings.Brightness);
+    m8axPantallaOn = true;
   }
 }
 
@@ -20185,6 +20254,647 @@ void esp32_2432S028R_WeatherScreen(unsigned long mElapsed)
 }
 
 /********************************************************************************************
+ *  PANTALLA ASTRONOMIA - La Luna tal cual esta ahora mismo + todos sus datos
+ *
+ *  Izquierda: la luna dibujada pixel a pixel con la fase real ( terminador curvo, borde suave,
+ *  mares y oscurecimiento del limbo ) y con la inclinacion que tiene ahora en el cielo del
+ *  lugar: la vertical de la pantalla es la vertical del cielo, asi que una creciente tumbada
+ *  sale tumbada y en el hemisferio sur sale girada, sin hacer nada especial. Sin lugar
+ *  ( wxGeoOk falso ) se dibuja derecha, como en un atlas. Lleva la libracion optica de Meeus
+ *  ( cap. 53 ): los mares se desplazan segun el lado de la luna que mira a la tierra ( hasta
+ *  unos 7 grados ), y el eje de la luna se orienta con su angulo de posicion exacto. No lleva
+ *  la libracion fisica ( menos de 0.05 grados ) ni la diurna ( hasta 1 grado ).
+ *  Debajo: nombre de la fase, % iluminado con 3 decimales y edad. Abajo del todo a la derecha
+ *  va el hashrate del minero ( mineria.currentHashRate, en KH/s, como en la pantalla del minero ).
+ *
+ *  Derecha: elongacion, distancia, tamano aparente, paralaje, ascension recta y declinacion,
+ *  longitud y latitud ecliptica, altura y azimut ahora, salida / puesta / culminacion de la
+ *  luna ( con azimut y altura ), salida y puesta del sol, duracion del dia y los proximos
+ *  cuartos, luna nueva y llena con fecha y hora.
+ *
+ *  Todo se calcula en local con la teoria lunar de Meeus que ya hay arriba ( m8axLunaPos,
+ *  m8axSolPos, m8axFaseLunaJDE ), asi que no gasta internet. Solo el lugar sale de la IP
+ *  ( wxGeo, el mismo de la pantalla del tiempo, y comparten WX_LAT_FIJA / WX_LON_FIJA ).
+ *
+ *  RAM: nada de sprites ni malloc. Unos 370 bytes estaticos y una fila de 90 pixeles en la
+ *  pila mientras se dibuja la luna. Reutiliza wxPut / wxHsh de la pantalla del tiempo.
+ *  Todo se recalcula cada 5 segundos: los valores en vivo, las salidas y puestas de luna y sol,
+ *  y las fases. Los tres trabajos pesados ( luna, sol, fases ) se turnan de uno en uno por
+ *  vuelta, para no bloquear al minero. Los tiempos estan en AST_CALC_MS, AST_EVENTOS_MS y
+ *  AST_FASES_MS. La busqueda del lugar por IP ( internet ) sigue con su propio refresco.
+ ********************************************************************************************/
+
+#define AST_R 44
+#define AST_CX 55
+#define AST_CY 70
+#define AST_CALC_MS 5000UL    // valores en vivo y repintado de la luna
+#define AST_EVENTOS_MS 5000UL // salidas, puestas y culminacion de luna y sol
+#define AST_FASES_MS 5000UL   // proximas fases y edad
+#define AST_SINODICO 29.530588853
+
+typedef double (*AstAltFn)(double, double, double, double &, double &);
+
+struct AstRS
+{
+  uint32_t sale, pone, cul; // epoch UTC, 0 = no ocurre ese dia
+  int16_t azS, azP;
+  int8_t altC;
+};
+
+struct AstDatos
+{
+  bool ok;
+  bool crece;
+  float elong, pl, dist, lon, lat, ra, dec, alt, az, edad;
+  float rotL, rotS; // giro ( grados, sentido horario, 0 a 360 ) de los mares y del lado iluminado
+  float libL, libB; // libracion: longitud y latitud lunares del punto que mira a la tierra
+};
+
+static AstDatos ast = {};
+static AstRS astL = {}, astS = {};
+static uint32_t astDia = 0;
+static float astLatC = 0, astLonC = 0;
+static uint32_t astFase[4] = {0, 0, 0, 0}; // proximas: 0 nueva, 1 cuarto creciente, 2 llena, 3 cuarto menguante
+static uint32_t astNuevaPrev = 0, astFin = 0;
+static unsigned long astTCalc = 0, astTGeo = 0;
+static unsigned long astTLuna = 0, astTSol = 0, astTFases = 0; // 0 = toca calcular
+static char astHashTxt[16] = "";                               // ultimo hashrate pintado
+
+static double astJdeUtc(double utc)
+{
+  const double jd = utc / 86400.0 + 2440587.5;
+  const double y = 2000.0 + (jd - 2451545.0) / 365.2425;
+  double dT;
+  if (y < 2050.0)
+  {
+    const double t = y - 2000.0;
+    dT = 62.92 + 0.32217 * t + 0.005589 * t * t;
+  }
+  else
+  {
+    const double u = (y - 1820.0) / 100.0;
+    dT = -20.0 + 32.0 * u * u - (y < 2150.0 ? 0.5628 * (2150.0 - y) : 0.0);
+  }
+  return jd + dT / 86400.0;
+}
+
+static double astElong(double jde)
+{
+  double lm, bm, dm, ls, R;
+  m8axLunaPos(jde, lm, bm, dm);
+  m8axSolPos(jde, ls, R);
+  ls -= 0.0056916 / R;
+  double d = fmod(lm - ls, 360.0);
+  if (d < 0)
+    d += 360.0;
+  return d;
+}
+
+// Instante ( epoch UTC ) en que la elongacion vale "objetivo", partiendo de una estimacion
+static uint32_t astFaseT(double t, double objetivo)
+{
+  for (int i = 0; i < 8; i++)
+  {
+    double e = astElong(astJdeUtc(t)) - objetivo;
+    while (e > 180.0)
+      e -= 360.0;
+    while (e < -180.0)
+      e += 360.0;
+    t -= e / 12.1907 * 86400.0;
+  }
+  return t < 0 ? 0 : (uint32_t)(t + 0.5);
+}
+
+static void astCalcFases(uint32_t utc)
+{
+  const double d = astElong(astJdeUtc((double)utc));
+  astFin = 0xFFFFFFFFUL;
+  for (int k = 0; k < 4; k++)
+  {
+    double falta = k * 90.0 - d;
+    while (falta <= 0.0)
+      falta += 360.0;
+    astFase[k] = astFaseT((double)utc + falta / 12.1907 * 86400.0, k * 90.0);
+    if (astFase[k] < astFin)
+      astFin = astFase[k];
+  }
+  astNuevaPrev = astFaseT((double)utc - d / 12.1907 * 86400.0, 0.0);
+}
+
+static void astEcl2Eq(double lon, double lat, double jde, double &ra, double &dec)
+{
+  const double T = (jde - 2451545.0) / 36525.0;
+  const double eps = (23.439291 - 0.0130042 * T) * DEG_TO_RAD;
+  const double l = lon * DEG_TO_RAD, b = lat * DEG_TO_RAD;
+  ra = atan2(sin(l) * cos(eps) - tan(b) * sin(eps), cos(l)) / DEG_TO_RAD;
+  if (ra < 0)
+    ra += 360.0;
+  dec = asin(sin(b) * cos(eps) + cos(b) * sin(eps) * sin(l)) / DEG_TO_RAD;
+}
+
+// Altura y azimut ( desde el norte, hacia el este ) de un punto ecuatorial. lon positiva al este
+static void astAltAz(double utc, double ra, double dec, double la, double lo, double &alt, double &az)
+{
+  const double jdu = utc / 86400.0 + 2440587.5;
+  const double T = (jdu - 2451545.0) / 36525.0;
+  double gmst = fmod(280.46061837 + 360.98564736629 * (jdu - 2451545.0) + 0.000387933 * T * T, 360.0);
+  if (gmst < 0)
+    gmst += 360.0;
+  const double H = (gmst + lo - ra) * DEG_TO_RAD;
+  const double p = la * DEG_TO_RAD, d = dec * DEG_TO_RAD;
+  double sa = sin(p) * sin(d) + cos(p) * cos(d) * cos(H);
+  if (sa > 1.0)
+    sa = 1.0;
+  if (sa < -1.0)
+    sa = -1.0;
+  alt = asin(sa) / DEG_TO_RAD;
+  az = fmod(atan2(sin(H), cos(H) * sin(p) - tan(d) * cos(p)) / DEG_TO_RAD + 180.0, 360.0);
+  if (az < 0)
+    az += 360.0;
+}
+
+// Angulo ( grados, desde la vertical del cielo hacia la derecha ) con que se ve el punto 2 desde el punto 1.
+// Cada punto es ( altura, azimut ). Con el sol da la direccion del lado iluminado de la luna
+static double astRumbo(double h1, double z1, double h2, double z2)
+{
+  const double a = h1 * DEG_TO_RAD, b = h2 * DEG_TO_RAD, dz = (z2 - z1) * DEG_TO_RAD;
+  return atan2(sin(dz) * cos(b), cos(a) * sin(b) - sin(a) * cos(b) * cos(dz)) / DEG_TO_RAD;
+}
+
+static float astNorm360(double a)
+{
+  a = fmod(a, 360.0);
+  if (a < 0)
+    a += 360.0;
+  return (float)a;
+}
+
+// Devuelven altura menos la altura del horizonte aparente: cruza 0 al salir y al ponerse
+static double astFnLuna(double utc, double la, double lo, double &alt, double &az)
+{
+  double jde = astJdeUtc(utc), lon, lat, dist, ra, dec;
+  m8axLunaPos(jde, lon, lat, dist);
+  astEcl2Eq(lon, lat, jde, ra, dec);
+  astAltAz(utc, ra, dec, la, lo, alt, az);
+  return alt - (0.7275 * asin(6378.14 / dist) / DEG_TO_RAD - 0.5667);
+}
+
+static double astFnSol(double utc, double la, double lo, double &alt, double &az)
+{
+  double jde = astJdeUtc(utc), ls, R, ra, dec;
+  m8axSolPos(jde, ls, R);
+  astEcl2Eq(ls, 0.0, jde, ra, dec);
+  astAltAz(utc, ra, dec, la, lo, alt, az);
+  return alt + 0.8333;
+}
+
+static double astRefina(AstAltFn fn, double ta, double tb, double fa, double la, double lo, double &az)
+{
+  double alt;
+  for (int k = 0; k < 7; k++)
+  {
+    const double tm = 0.5 * (ta + tb);
+    const double fm = fn(tm, la, lo, alt, az);
+    if ((fm < 0) == (fa < 0))
+    {
+      ta = tm;
+      fa = fm;
+    }
+    else
+      tb = tm;
+  }
+  const double tm = 0.5 * (ta + tb);
+  fn(tm, la, lo, alt, az);
+  return tm;
+}
+
+// Salida, puesta y culminacion dentro de las 24 h que empiezan en "ini" ( UTC ). Muestrea cada 30 min
+static void astEventos(AstAltFn fn, double ini, double la, double lo, AstRS &o, bool conCul)
+{
+  memset(&o, 0, sizeof(o));
+  const double paso = 1800.0;
+  double alt, az;
+  double f0 = fn(ini, la, lo, alt, az);
+  double t0 = ini, aPP = -999.0, aP = alt;
+  for (int i = 1; i <= 48; i++)
+  {
+    const double t1 = ini + i * paso;
+    const double f1 = fn(t1, la, lo, alt, az);
+    const double aC = alt;
+    if (f0 < 0 && f1 >= 0 && !o.sale)
+    {
+      double a;
+      o.sale = (uint32_t)(astRefina(fn, t0, t1, f0, la, lo, a) + 0.5);
+      o.azS = (int16_t)lround(a);
+    }
+    else if (f0 >= 0 && f1 < 0 && !o.pone)
+    {
+      double a;
+      o.pone = (uint32_t)(astRefina(fn, t0, t1, f0, la, lo, a) + 0.5);
+      o.azP = (int16_t)lround(a);
+    }
+    if (conCul && !o.cul && i >= 2 && aP > aPP && aP >= aC)
+    {
+      const double den = aPP - 2.0 * aP + aC;
+      const double off = (den != 0.0) ? 0.5 * (aPP - aC) / den : 0.0;
+      o.cul = (uint32_t)(ini + (i - 1) * paso + off * paso + 0.5);
+      o.altC = (int8_t)lround(den != 0.0 ? aP - (aC - aPP) * (aC - aPP) / (8.0 * den) : aP);
+    }
+    aPP = aP;
+    aP = aC;
+    f0 = f1;
+    t0 = t1;
+  }
+}
+
+// Inicio ( UTC ) del dia local que contiene "epochLocal"
+static double astIniDia(uint32_t epochLocal)
+{
+  return (double)((epochLocal / 86400UL) * 86400UL) - (double)(3600L * Settings.Timezone);
+}
+
+static void astCalcLuna(uint32_t epochLocal)
+{
+  astDia = epochLocal / 86400UL;
+  astLatC = wxLat;
+  astLonC = wxLon;
+  astEventos(astFnLuna, astIniDia(epochLocal), wxLat, wxLon, astL, true);
+}
+
+static void astCalcSol(uint32_t epochLocal)
+{
+  astEventos(astFnSol, astIniDia(epochLocal), wxLat, wxLon, astS, false);
+}
+
+// Libracion optica de Meeus ( cap. 53 ): longitud l y latitud b del punto de la luna que mira a la tierra
+// ( l positiva al este lunar, b positiva al norte ) y angulo de posicion "pa" del eje de la luna, medido
+// desde el norte celeste hacia el este. lon y lat son ecliptica de la luna, ra su ascension recta
+static void astLibracion(double jde, double lon, double lat, double ra, double &l, double &b, double &pa)
+{
+  const double T = (jde - 2451545.0) / 36525.0;
+  const double I = 1.54242 * DEG_TO_RAD;
+  const double eps = (23.439291 - 0.0130042 * T) * DEG_TO_RAD;
+  const double Om = 125.0445479 - 1934.1362891 * T + 0.0020754 * T * T + T * T * T / 467441.0 - T * T * T * T / 60616000.0;
+  const double F = fmod(93.2720950 + 483202.0175233 * T - 0.0036539 * T * T - T * T * T / 3526000.0 + T * T * T * T / 863310000.0, 360.0);
+  const double W = (lon - Om) * DEG_TO_RAD, be = lat * DEG_TO_RAD;
+  const double A = atan2(sin(W) * cos(be) * cos(I) - sin(be) * sin(I), cos(W) * cos(be)) / DEG_TO_RAD;
+  l = fmod(A - F + 540.0, 360.0) - 180.0;
+  double sb = -sin(W) * cos(be) * sin(I) - sin(be) * cos(I);
+  if (sb > 1.0)
+    sb = 1.0;
+  if (sb < -1.0)
+    sb = -1.0;
+  b = asin(sb) / DEG_TO_RAD;
+  const double V = Om * DEG_TO_RAD;
+  const double X = sin(I) * sin(V);
+  const double Y = sin(I) * cos(V) * cos(eps) - cos(I) * sin(eps);
+  double sp = sqrt(X * X + Y * Y) * cos(ra * DEG_TO_RAD - atan2(X, Y)) / cos(b * DEG_TO_RAD);
+  if (sp > 1.0)
+    sp = 1.0;
+  if (sp < -1.0)
+    sp = -1.0;
+  pa = asin(sp) / DEG_TO_RAD;
+}
+
+static void astCalcVivo(uint32_t utc)
+{
+  const double jde = astJdeUtc((double)utc);
+  const moonData_t m = m8axFaseLunaJDE(jde);
+  double lm, bm, dm, ls, R, ra, dec;
+  m8axLunaPos(jde, lm, bm, dm);
+  m8axSolPos(jde, ls, R);
+  ls -= 0.0056916 / R;
+  double d = fmod(lm - ls, 360.0);
+  if (d < 0)
+    d += 360.0;
+  astEcl2Eq(lm, bm, jde, ra, dec);
+  ast.elong = (float)d;
+  ast.pl = (float)(m.percentLit * 100.0);
+  ast.crece = d < 180.0;
+  ast.dist = (float)dm;
+  ast.lon = (float)lm;
+  ast.lat = (float)bm;
+  ast.ra = (float)ra;
+  ast.dec = (float)dec;
+  double libl, libb, pa;
+  astLibracion(jde, lm, bm, ra, libl, libb, pa);
+  ast.libL = (float)libl;
+  ast.libB = (float)libb;
+  ast.alt = ast.az = 0;
+  ast.rotL = ast.rotS = 0;
+  if (wxGeoOk)
+  {
+    double a, z;
+    astAltAz((double)utc, ra, dec, wxLat, wxLon, a, z);
+    const double aGeo = a;                                      // altura sin paralaje, para orientar el eje lunar
+    a -= asin(6378.14 / dm) / DEG_TO_RAD * cos(a * DEG_TO_RAD); // paralaje: altura vista desde tu casa
+    ast.alt = (float)a;
+    ast.az = (float)z;
+
+    // Inclinacion. Los mares se orientan con el eje de la luna ( angulo de posicion "pa", desde el norte
+    // celeste hacia el este ) y el lado iluminado con la direccion al sol. Se miden por separado porque
+    // cerca de la llena la direccion al sol da vueltas y los mares no
+    double rs, ds, hs, zs, hp, zp;
+    astEcl2Eq(ls, 0.0, jde, rs, ds);
+    astAltAz((double)utc, rs, ds, wxLat, wxLon, hs, zs);
+    const double dd = 0.5 * DEG_TO_RAD, th = pa * DEG_TO_RAD, de = dec * DEG_TO_RAD; // punto a 0.5 grados siguiendo el eje
+    const double dpol = asin(sin(de) * cos(dd) + cos(de) * sin(dd) * cos(th));
+    const double rpol = ra + atan2(sin(th) * sin(dd) * cos(de), cos(dd) - sin(de) * sin(dpol)) / DEG_TO_RAD;
+    astAltAz((double)utc, rpol, dpol / DEG_TO_RAD, wxLat, wxLon, hp, zp);
+    ast.rotL = astNorm360(astRumbo(aGeo, z, hp, zp));
+    // la imagen base lleva el lado iluminado a la derecha ( crece ) o a la izquierda ( mengua )
+    ast.rotS = astNorm360(astRumbo(a, z, hs, zs) - (ast.crece ? 90.0 : -90.0));
+  }
+  ast.edad = astNuevaPrev ? (float)(((double)utc - (double)astNuevaPrev) / 86400.0) : (float)(d / 360.0 * AST_SINODICO);
+  ast.ok = true;
+}
+
+static const char *astFaseNombre(float e)
+{
+  static const char *const n[8] = {"LUNA NUEVA", "CRECIENTE", "CUARTO CRECIENTE", "GIBOSA CRECIENTE",
+                                   "LUNA LLENA", "GIBOSA MENGUANTE", "CUARTO MENGUANTE", "MENGUANTE"};
+  return n[((int)((e + 22.5f) / 45.0f)) % 8];
+}
+
+static void astHM(char *o, size_t n, uint32_t utc)
+{
+  if (!utc)
+  {
+    snprintf(o, n, "--:--");
+    return;
+  }
+  struct tm t;
+  m8axGmtime(utc + (uint32_t)(3600L * Settings.Timezone), &t);
+  snprintf(o, n, "%02d:%02d", t.tm_hour, t.tm_min);
+}
+
+static void astFecha(char *o, size_t n, uint32_t utc)
+{
+  if (!utc)
+  {
+    snprintf(o, n, "--/-- --:--");
+    return;
+  }
+  struct tm t;
+  m8axGmtime(utc + (uint32_t)(3600L * Settings.Timezone), &t);
+  snprintf(o, n, "%02d/%02d %02d:%02d", t.tm_mday, t.tm_mon + 1, t.tm_hour, t.tm_min);
+}
+
+static const char *astPunto(float az)
+{
+  static const char *const p[8] = {"N", "NE", "E", "SE", "S", "SO", "O", "NO"};
+  return p[((int)((az + 22.5f) / 45.0f)) % 8];
+}
+
+// Dibuja la luna con la fraccion iluminada "frac" ( 0 a 1 ). Una fila en la pila, sin sprites.
+// rotL gira los mares y rotS el lado iluminado ( grados, sentido horario ). Con 0 y 0 sale como en un atlas.
+// libL y libB ( grados ) son la libracion: longitud y latitud del punto de la luna que mira a la tierra
+static void astDibujaLuna(float frac, bool crece, float rotL, float rotS, float libL, float libB)
+{
+  static const int8_t MAR[8][3] = {{-60, -8, 24}, {-30, -48, 20}, {20, -42, 13}, {38, -10, 14}, {70, -24, 8}, {62, 18, 10}, {-22, 40, 14}, {-52, 38, 9}};
+  const int R = AST_R;
+  const float c = 1.0f - 2.0f * frac; // 1 = nueva, 0 = cuarto, -1 = llena
+  const float sL = sinf(rotL * DEG_TO_RAD), cL = cosf(rotL * DEG_TO_RAD);
+  const float sS = sinf(rotS * DEG_TO_RAD), cS = cosf(rotS * DEG_TO_RAD);
+  // Libracion: cada mar se pasa a longitud y latitud lunares y se vuelve a proyectar mirando desde ( libL, libB )
+  float mx[8], my[8];
+  const float lL = libL * DEG_TO_RAD, sB = sinf(libB * DEG_TO_RAD), cB = cosf(libB * DEG_TO_RAD);
+  for (int k = 0; k < 8; k++)
+  {
+    const float x0 = MAR[k][0] / 100.0f, y0 = -MAR[k][1] / 100.0f; // y0 positiva hacia el norte
+    const float lon = atan2f(x0, sqrtf(fmaxf(0.0f, 1.0f - x0 * x0 - y0 * y0)));
+    const float lat = asinf(y0);
+    const float cl = cosf(lat), sl = sinf(lat), dl = lon - lL;
+    mx[k] = cl * sinf(dl);
+    my[k] = -(cB * sl - sB * cl * cosf(dl));
+    if (sB * sl + cB * cl * cosf(dl) < 0.0f)
+      mx[k] = 9.0f; // detras del borde: no se ve
+  }
+  uint16_t fila[2 * AST_R + 1];
+  tft.startWrite();
+  tft.setAddrWindow(AST_CX - R, AST_CY - R, 2 * R + 1, 2 * R + 1);
+  for (int dy = -R; dy <= R; dy++)
+  {
+    for (int dx = -R; dx <= R; dx++)
+    {
+      uint16_t col = 0;
+      const int rr = dx * dx + dy * dy;
+      if (rr <= R * R)
+      {
+        // sistema girado del sol: el eje x apunta al lado iluminado
+        const float xs = dx * cS + dy * sS;
+        const float ys = dy * cS - dx * sS;
+        const float xt = c * sqrtf(fmaxf(0.0f, (float)(R * R) - ys * ys));
+        const float s = crece ? (xs - xt) : (-xt - xs);
+        float luz = s <= 0.0f ? 0.0f : (s >= 3.0f ? 1.0f : s / 3.0f);
+        if (c < -0.99f)
+          luz = 1.0f;
+        float mar = 0.0f;
+        // sistema girado de la luna: el norte lunar queda donde toca en el cielo
+        const float nx = (dx * cL + dy * sL) / R, ny = (dy * cL - dx * sL) / R;
+        for (int k = 0; k < 8; k++)
+        {
+          const float ddx = nx - mx[k], ddy = ny - my[k];
+          const float rad = MAR[k][2] / 100.0f;
+          const float d2 = ddx * ddx + ddy * ddy;
+          if (d2 < rad * rad)
+          {
+            float m = (1.0f - sqrtf(d2) / rad) * 4.0f;
+            if (m > 1.0f)
+              m = 1.0f;
+            if (m > mar)
+              mar = m;
+          }
+        }
+        const float g = 238.0f - 45.0f * ((float)rr / (float)(R * R)) - 75.0f * mar;
+        col = tft.color565((uint8_t)(g * luz + 14.0f * (1.0f - luz)),
+                           (uint8_t)(g * 0.97f * luz + 17.0f * (1.0f - luz)),
+                           (uint8_t)(g * 0.88f * luz + 27.0f * (1.0f - luz)));
+      }
+      fila[dx + R] = col;
+    }
+    tft.pushColors(fila, 2 * R + 1, true);
+  }
+  tft.endWrite();
+}
+
+// Hashrate del minero abajo del todo a la derecha. Solo se repinta si cambia el texto ( o al entrar en la pantalla )
+static void astPintaHash(const char *hr)
+{
+  char b[16];
+  snprintf(b, sizeof(b), "%.9s KH/s", hr);
+  if (!wxForce && strcmp(b, astHashTxt) == 0)
+    return;
+  strcpy(astHashTxt, b);
+  tft.fillRect(232, 157, 88, 13, TFT_BLACK);
+  tft.setTextFont(1);
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_GREEN, TFT_BLACK);
+  tft.setCursor(318 - 6 * (int)strlen(b), 159);
+  tft.print(b);
+}
+
+void esp32_2432S028R_AstroScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed);
+  if (hasChangedScreen)
+  {
+    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
+    tft.drawFastHLine(0, 17, 320, TFT_DARKGREY);
+    tft.drawFastHLine(0, 155, 320, TFT_DARKGREY);
+    tft.drawFastVLine(112, 18, 137, TFT_DARKGREY);
+    wxForce = true;
+    astTCalc = 0;
+    astTLuna = astTSol = astTFases = 0;
+  }
+  printPoolData();
+  hasChangedScreen = false;
+
+  const unsigned long ahora = millis();
+  const uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+  const uint32_t utc = epoch - (uint32_t)(3600L * Settings.Timezone);
+  struct tm ti;
+  m8axGmtime(epoch, &ti);
+  char b[48], c1[16], c2[16];
+  const float hash = mineria.currentHashRate.toFloat();
+
+  snprintf(b, sizeof(b), "%.10s", wxGeoOk ? wxCiudad : "BUSCANDO...");
+  wxPut(0, 2, 1, 120, 2, TFT_YELLOW, b);
+  wxPut(1, 124, 0, 96, 1, TFT_GOLD, "LUNA ASTRONOMIA");
+  if (wxGeoOk)
+    snprintf(b, sizeof(b), "%.2f %.2f", wxLat, wxLon);
+  else
+    snprintf(b, sizeof(b), "SIN LUGAR");
+  wxPut(2, 126, 8, 90, 1, TFT_DARKGREY, b);
+  snprintf(b, sizeof(b), "%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
+  wxPut(3, 318, 1, 96, 2, TFT_WHITE, b, TR_DATUM);
+
+  if (epoch < 1700000000UL) // la hora de internet aun no ha llegado
+  {
+    wxPut(4, 2, 159, 228, 1, TFT_ORANGE, "ESPERANDO LA HORA DE INTERNET...");
+    astPintaHash(mineria.currentHashRate.c_str());
+    wxForce = false;
+    manejandoLeds(hash);
+    return;
+  }
+
+  // Un solo trabajo pesado por vuelta, para no bloquear al minero ni a la pantalla
+  bool pesado = false;
+  if (WiFi.status() == WL_CONNECTED && (!wxGeoOk || ahora - wxTGeo >= WX_GEO_REFRESCO_MS) && (astTGeo == 0 || ahora - astTGeo >= 60000UL))
+  {
+    astTGeo = ahora ? ahora : 1;
+    wxPut(4, 2, 159, 228, 1, TFT_ORANGE, "BUSCANDO LUGAR...");
+    wxGeo();
+    pesado = true;
+  }
+  const bool cambioDia = wxGeoOk && (astDia != epoch / 86400UL || fabsf(astLatC - wxLat) > 0.01f || fabsf(astLonC - wxLon) > 0.01f);
+  if (!pesado && wxGeoOk && (cambioDia || astTLuna == 0 || ahora - astTLuna >= AST_EVENTOS_MS))
+  {
+    if (cambioDia)
+      astTSol = 0; // cambio el dia o el lugar: el sol se recalcula en la vuelta siguiente
+    astCalcLuna(epoch);
+    astTLuna = ahora ? ahora : 1;
+    pesado = true;
+  }
+  if (!pesado && wxGeoOk && (astTSol == 0 || ahora - astTSol >= AST_EVENTOS_MS))
+  {
+    astCalcSol(epoch);
+    astTSol = ahora ? ahora : 1;
+    pesado = true;
+  }
+  if (!pesado && (astFase[0] == 0 || utc >= astFin || astTFases == 0 || ahora - astTFases >= AST_FASES_MS))
+  {
+    if (astFase[0] == 0 || utc >= astFin)
+      astTCalc = 0; // paso una fase: la edad cambia, se recalcula lo vivo ya
+    astCalcFases(utc);
+    astTFases = ahora ? ahora : 1;
+    pesado = true;
+  }
+  bool vivo = false;
+  if (!ast.ok || astTCalc == 0 || ahora - astTCalc >= AST_CALC_MS)
+  {
+    astCalcVivo(utc);
+    astTCalc = ahora ? ahora : 1;
+    vivo = true;
+  }
+
+  // Luna
+  // Se repinta en cada recalculo ( cada 5 s ): fase, terminador e inclinacion siguen al cielo sin saltos
+  if (wxForce || vivo)
+    astDibujaLuna(ast.pl / 100.0f, ast.crece, ast.rotL, ast.rotS, ast.libL, ast.libB);
+  wxPut(5, 2, 118, 108, 1, TFT_SKYBLUE, astFaseNombre(ast.elong));
+  snprintf(b, sizeof(b), "%.3f%%", ast.pl);
+  wxPut(6, 2, 128, 108, 2, TFT_WHITE, b);
+  snprintf(b, sizeof(b), "EDAD %.2f DIAS", ast.edad);
+  wxPut(7, 2, 146, 108, 1, TFT_ORANGE, b);
+
+  // Datos
+  snprintf(b, sizeof(b), "ELONGACION %.2f", ast.elong);
+  wxPut(8, 116, 20, 204, 1, TFT_WHITE, b);
+  snprintf(b, sizeof(b), "DIST %.0f KM %s", ast.dist, ast.dist < 370000.0f ? "(CERCA)" : (ast.dist > 400000.0f ? "(LEJOS)" : ""));
+  wxPut(9, 116, 30, 204, 1, ast.dist < 370000.0f ? TFT_ORANGE : TFT_WHITE, b);
+  snprintf(b, sizeof(b), "TAM %.2f'  PARAL %.3f", 2.0 * asin(1737.4 / ast.dist) / DEG_TO_RAD * 60.0, asin(6378.14 / ast.dist) / DEG_TO_RAD);
+  wxPut(10, 116, 40, 204, 1, TFT_WHITE, b);
+  const int raM = (int)(ast.ra / 15.0f * 60.0f + 0.5f);
+  snprintf(b, sizeof(b), "RA %02dh%02dm  DEC %+.2f", (raM / 60) % 24, raM % 60, ast.dec);
+  wxPut(11, 116, 50, 204, 1, TFT_WHITE, b);
+  snprintf(b, sizeof(b), "ECL LON %.2f LAT %+.2f", ast.lon, ast.lat);
+  wxPut(12, 116, 60, 204, 1, TFT_WHITE, b);
+  if (wxGeoOk)
+    snprintf(b, sizeof(b), "ALT %+.1f  AZ %.0f %s", ast.alt, ast.az, astPunto(ast.az));
+  else
+    snprintf(b, sizeof(b), "ALT/AZ: SIN LUGAR");
+  wxPut(13, 116, 70, 204, 1, ast.alt > 0 && wxGeoOk ? TFT_GREEN : TFT_DARKGREY, b);
+
+  const bool dia = wxGeoOk && astDia == epoch / 86400UL;
+  astHM(c1, sizeof(c1), dia ? astL.sale : 0);
+  snprintf(b, sizeof(b), "LUNA SALE %s  AZ %03d", c1, dia && astL.sale ? astL.azS : 0);
+  if (!(dia && astL.sale))
+    snprintf(b, sizeof(b), "LUNA SALE --:--  AZ ---");
+  wxPut(14, 116, 80, 204, 1, TFT_YELLOW, b);
+  astHM(c1, sizeof(c1), dia ? astL.pone : 0);
+  snprintf(b, sizeof(b), "LUNA PONE %s  AZ %03d", c1, dia && astL.pone ? astL.azP : 0);
+  if (!(dia && astL.pone))
+    snprintf(b, sizeof(b), "LUNA PONE --:--  AZ ---");
+  wxPut(15, 116, 90, 204, 1, TFT_ORANGE, b);
+  astHM(c1, sizeof(c1), dia ? astL.cul : 0);
+  if (dia && astL.cul)
+    snprintf(b, sizeof(b), "CULMINA %s  ALT %d", c1, astL.altC);
+  else
+    snprintf(b, sizeof(b), "CULMINA --:--  ALT --");
+  wxPut(16, 116, 100, 204, 1, TFT_CYAN, b);
+  astHM(c1, sizeof(c1), dia ? astS.sale : 0);
+  astHM(c2, sizeof(c2), dia ? astS.pone : 0);
+  snprintf(b, sizeof(b), "SOL SALE %s  PONE %s", c1, c2);
+  wxPut(17, 116, 110, 204, 1, TFT_GOLD, b);
+  astFecha(c1, sizeof(c1), astFase[0]);
+  snprintf(b, sizeof(b), "NUEVA  %s", c1);
+  wxPut(18, 116, 120, 204, 1, TFT_SKYBLUE, b);
+  astFecha(c1, sizeof(c1), astFase[2]);
+  snprintf(b, sizeof(b), "LLENA  %s", c1);
+  wxPut(19, 116, 130, 204, 1, TFT_WHITE, b);
+  if (dia && astS.sale && astS.pone && astS.pone > astS.sale)
+  {
+    const uint32_t m = (astS.pone - astS.sale) / 60UL;
+    snprintf(b, sizeof(b), "DIA SOLAR %uh%02um", (unsigned)(m / 60), (unsigned)(m % 60));
+  }
+  else
+    snprintf(b, sizeof(b), "DIA SOLAR --");
+  wxPut(20, 116, 140, 204, 1, TFT_GREENYELLOW, b);
+  astFecha(c1, sizeof(c1), astFase[1]);
+  astFecha(c2, sizeof(c2), astFase[3]);
+  snprintf(b, sizeof(b), "C.CREC %s  C.MENG %s", c1, c2);
+  wxPut(4, 2, 159, 228, 1, TFT_SKYBLUE, b);
+  astPintaHash(mineria.currentHashRate.c_str());
+
+  wxForce = false;
+  manejandoLeds(hash);
+#ifdef DEBUG_MEMORY
+  printheap();
+#endif
+}
+
+/********************************************************************************************
  *  PANTALLA HANOI - Torres de Hanoi con 4 postes que se resuelven solas, en bucle, mientras
  *  el minero sigue
  *
@@ -25166,6 +25876,7 @@ char currentScreen = 0;
 
 void esp32_2432S028R_DoLedStuff(unsigned long frame)
 {
+  m8axParpadeoTick();
   unsigned long currentMillis = millis();
 
   // Check the touch coordinates 110x185 210x240
@@ -25224,8 +25935,7 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
   {
     hasChangedScreen = true;
     lastAutoChange = currentMillis;
-    ledsLibres();
-    ledUltimoManejo = 0;
+    ledsLibres(), ledUltimoManejo = 0;
   }
   currentScreen = currentDisplayDriver->current_cyclic_screen;
   bool minando = (mMonitor.NerdStatus == NM_hashing) || (ledUltimoManejo != 0 && ledHashRate > 0);
@@ -25248,7 +25958,7 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
   }
 }
 
-CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4};
+CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4};
 
 DisplayDriver esp32_2432S028RDriver = {
     esp32_2432S028R_Init,

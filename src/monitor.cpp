@@ -282,8 +282,16 @@ static std::list<double> s_hashrate_avg_list;
 static double s_hashrate_summ = 0.0;
 static uint8_t s_hashrate_recalc = 0;
 
+static String s_hashrate_txt = "0.00";
+static unsigned long s_hashrate_ms = 0;
+
 String getCurrentHashRate(unsigned long mElapsed)
 {
+  // M8AX - Una sola muestra por segundo, aunque varias pantallas lo pidan
+  if (!s_hashrate_avg_list.empty() && millis() - s_hashrate_ms < 900)
+    return s_hashrate_txt;
+  s_hashrate_ms = millis();
+
   double hashrate = (double)elapsedKHs * 1000.0 / (double)mElapsed;
 
   s_hashrate_summ += hashrate;
@@ -325,12 +333,14 @@ String getCurrentHashRate(unsigned long mElapsed)
   switch (s_hashrate_scale)
   {
   case HashRateScale_99KH:
-    return String(avg_hashrate, 2);
   case HashRateScale_999KH:
-    return String(avg_hashrate, 2);
+    s_hashrate_txt = String(avg_hashrate, 2);
+    break;
   default:
-    return String((int)avg_hashrate);
+    s_hashrate_txt = String((int)avg_hashrate);
+    break;
   }
+  return s_hashrate_txt;
 }
 
 mining_data getMiningData(unsigned long mElapsed)

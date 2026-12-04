@@ -71,7 +71,7 @@
  *   5 - "Forma De Almacenar Valor Que No Depende De Gobiernos Ni Instituciones." – Barry Silbert, CEO De Digital Currency Group.
  *
  *
- *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2490 Líneas De Código En 11h --- ///\\\
+ *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2495 Líneas De Código En 11h --- ///\\\
  *
  *                                                     .M8AX Corp. - ¡A Minar!
  *
@@ -119,6 +119,7 @@
 
 extern TSettings Settings;
 extern nvMemory nvMem;
+void saveStat();
 
 struct moonData_t
 {
@@ -2307,13 +2308,16 @@ void noDisplay_NoScreen(unsigned long mElapsed)
       totalparpadeosled++;
     }
   }
+  static int calientes = 0;
+  calientes = (temperatura > 80) ? calientes + 1 : 0;
   if (temperatura > 75)
   {
     Serial.println("M8AX - La Temperatura De La CPU Ha Superado Los 75°C...");
     alertatemp++;
-    if (temperatura > 80)
+    if (calientes >= 3)
     {
       Serial.println("M8AX - ¡ Temperatura Muy Alta ! 80°C Superados. Entrando En Deep Sleep Por 10 Minutos Para Enfriar La CPU...");
+      saveStat();
       esp_sleep_enable_timer_wakeup(600e6), esp_deep_sleep_start();
     }
   }
@@ -2366,7 +2370,8 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     }
     else
     {
-      fallosSeguidos = 0, lastTelegramEpochTime = epochTime;
+      fallosSeguidos = 0;
+      lastTelegramEpochTime = epochTime;
     }
   }
 }
