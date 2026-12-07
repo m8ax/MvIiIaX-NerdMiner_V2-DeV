@@ -77,9 +77,68 @@
  *      - Todo el día, de 00:00 a 23:59, los 3 LEDs parpadean a la vez y cambian de color al azar.
  *      - Sin noche, sin fin de semana, sin tenue. Siempre a tope. ¡ Felicidades ! xD...
  *
+ *   PULSOS DE LOS LEDs ( valen en CUALQUIER pantalla, juegos incluidos, y mandan mientras parpadean ):
+ *
+ *   9. **Hora en punto y media hora**:
+ *      - En punto ( 12:00, 13:00... ): los 3 LEDs hacen "pi pi", dos destellos cortos seguidos.
+ *      - Y media ( 12:30, 13:30... ): los 3 LEDs hacen "piiii", un destello largo.
+ *      - De noche ( 20:00 a 08:00 ) parpadean con menos brillo en las pantallas normales ( LED_BRILLO_NOCHE ).
+ *      - Duran menos de medio segundo y después sigue el modo que hubiera ( normal, fiesta... ).
+ *      - Necesitan la hora de internet: hasta que llegue, no parpadean.
+ *      - Se ajustan con PITIDO_CORTO_MS, PITIDO_HUECO_MS y PITIDO_LARGO_MS.
+ *
+ *   APAGADO MANUAL ( desde el servidor web, manda sobre TODO, parpadeos pi pi y juegos incluidos ):
+ *
+ *   10. **Botón Apagar LEDs**:
+ *      - Con los LEDs apagados desde la web no se enciende ninguno, en ninguna pantalla ni modo.
+ *      - Al pulsar "Encender LEDs" todo vuelve a funcionar como siempre.
+ *
  *   NOTA: este comportamiento solo se ve en las pantallas normales ( minero, precio, reloj, banners...).
  *   Los juegos y animaciones ( Pong, Tetris, Doom, Asteroides, Cifras, etc. ) hacen sus propios destellos
  *   a tope de brillo, sea la hora y el día que sea.
+ *   Los pulsos ( 9 ) son la excepción: salen en cualquier pantalla, también en los juegos.
+ *
+ *   ------------------------------------------------------------------------------------------------------
+ *                                  SERVIDOR WEB DEL MINERO - BOTONES
+ *   ------------------------------------------------------------------------------------------------------
+ *
+ *   Se entra con la IP del minero en el navegador ( http://IP-DEL-MINERO ), que sale en el monitor serie
+ *   al arrancar. Pide usuario y contraseña ( M8AX-Minero y MinaTuPasta ). Los botones salen CON o SIN microSD,
+ *   y su estado se refresca solo cada 3 segundos.
+ *
+ *   1. **Selector de pantalla**:
+ *      - Lista desplegable con todas las pantallas. Al elegir una, el minero salta a ella y el cambio
+ *        automático se detiene ( igual que al tocar la pantalla ).
+ *
+ *   2. **Apagar Pantalla / Encender Pantalla**:
+ *      - Apaga o enciende la luz de la pantalla. El minero sigue minando.
+ *
+ *   3. **Parpadear 60 s / Parar Parpadeo**:
+ *      - La luz de la pantalla parpadea durante 60 segundos y se para sola. Se puede parar antes.
+ *
+ *   4. **Apagar LEDs / Encender LEDs**:
+ *      - Apaga o enciende todos los LEDs del minero ( ver punto 10 de los LEDs ).
+ *
+ *   5. **Reiniciar Minero**:
+ *      - Reinicia el minero ( pide confirmación ).
+ *
+ *   6. **Solo con microSD**:
+ *      - Subir Archivos, Subir Carpeta, descargar y borrar ( pide confirmación ), con carpetas, tamaños,
+ *        fechas y espacio libre. Sin tarjeta pone "No Hay MicroSD" y siguen saliendo los botones de arriba.
+ *
+ *   7. **Selector de brillo**:
+ *      - Barra deslizante para subir o bajar el brillo a la pantalla de tu minero.
+ *
+ *   8. **Dejar Mensaje En El Minero**:
+ *      - Cuadro para pintar con el ratón ( o el dedo ), con selector de tinta, de fondo y de grosor, y
+ *        botones Borrar y Enviar A La Pantalla.
+ *      - Al enviar, el minero salta a la pantalla Mensaje ( la última ) y se queda ahí hasta que toques la
+ *        pantalla. Mientras tanto sigue minando y sigue enviando Telegram y guardando en la SD ( si están
+ *        configurados ). El dibujo no se pierde: su buffer no se libera al enviar.
+ *      - Al tocar, el mensaje se borra y el minero vuelve a la pantalla en la que estaba, con el cambio
+ *        automático como estaba ( si estaba activado sigue pasando cada minuto, si no, se queda ).
+ *      - Si desde la web eliges otra pantalla en el selector, se va a esa sin volver atrás.
+ *      - Sin mensaje, esa pantalla salta sola en el cambio automático y, si entras a mano, pone "Sin Mensaje".
  *
  *
  *           Un minero de Bitcoin es un dispositivo o software que realiza cálculos
@@ -90,7 +149,7 @@
  *
  *                                 HASHRATE - 380 / 390 KH/S
  *
- *                     Tmp. De Programación 25H - 26245 Líneas De Código
+ *                     Tmp. De Programación 26H - 27110 Líneas De Código
  *                     -------------------------------------------------
  *
  ****************************************************************************************************************/
@@ -122,8 +181,69 @@
 #include <ctime>
 #include <WiFi.h>
 #include <urlencode.h>
+#include <esp_system.h>
 #include "drivers/storage/nvMemory.h"
 #include "drivers/storage/storage.h"
+#include <Preferences.h>
+
+static bool m8axLedsApagados = false;
+static inline void m8axDigitalWrite(uint8_t pin, uint8_t val)
+{
+  if (m8axLedsApagados && (pin == LED_PIN || pin == LED_PIN_G || pin == LED_PIN_B))
+    val = HIGH; // LEDs activos en LOW: HIGH = apagado
+  digitalWrite(pin, val);
+}
+#define digitalWrite(p, v) m8axDigitalWrite((p), (v))
+
+// ---- Miga de pan: pantalla y si estaba enviando, antes de un reinicio ----
+RTC_NOINIT_ATTR uint32_t migaMagia; // sobreviven a un panic o watchdog
+RTC_NOINIT_ATTR uint8_t migaPantalla;
+RTC_NOINIT_ATTR uint8_t migaEnvio;
+static int migaPrevPantalla = -1; // -1 = nada que contar
+static int migaPrevEnvio = 0;
+
+static struct MigaInicio
+{
+  MigaInicio()
+  {
+    esp_reset_reason_t r = esp_reset_reason();
+    if (migaMagia == 0xC0FFEE && (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT))
+    {
+      migaPrevPantalla = migaPantalla;
+      migaPrevEnvio = migaEnvio;
+    }
+    migaMagia = 0xC0FFEE;
+    migaPantalla = 0;
+    migaEnvio = 0;
+  }
+} migaInicio;
+
+const char *motivoReinicio()
+{
+  switch (esp_reset_reason())
+  {
+  case ESP_RST_POWERON:
+    return "Encendido ( Normal )";
+  case ESP_RST_EXT:
+    return "Botón De Reset";
+  case ESP_RST_SW:
+    return "Reinicio Por Software";
+  case ESP_RST_PANIC:
+    return "Fallo Del Programa ( Panic )";
+  case ESP_RST_INT_WDT:
+    return "Bloqueo ( Watchdog Int. )";
+  case ESP_RST_TASK_WDT:
+    return "Bloqueo ( Watchdog Tarea )";
+  case ESP_RST_WDT:
+    return "Bloqueo ( Otro Watchdog )";
+  case ESP_RST_BROWNOUT:
+    return "Falta De Voltaje ( Brownout )";
+  case ESP_RST_DEEPSLEEP:
+    return "Deep Sleep";
+  default:
+    return "Desconocido";
+  }
+}
 
 struct moonData_t
 {
@@ -204,6 +324,7 @@ static inline bool m8axPlazoVencido(uint32_t ahoraMs, uint32_t limiteMs)
 #define WIDTH 130
 #define HEIGHT 170
 #define MAX_RESULT_LENGTH 500
+static void liberaPantallasMem();
 
 extern nvMemory nvMem;
 extern monitor_data mMonitor;
@@ -272,8 +393,12 @@ bool esBisiesto(int anio)
   return ((anio % 4 == 0) && (anio % 100 != 0)) || (anio % 400 == 0);
 }
 
+static bool pantallaPesadaActiva();
+
 bool obtenerVariacionesBTC(String &variacion1dia, String &variacion1semana)
 {
+  if (pantallaPesadaActiva())
+    return false; // en las pantallas gordas no se hace la peticion
   HTTPClient http;
   http.begin(apiURL);
   int httpCode = http.GET();
@@ -334,30 +459,33 @@ String alturab()
 
 String preciob(void)
 {
-  String bitcoin_price = "";
+  static char ultimo[12] = "---$"; // ultimo precio bueno, en RAM fija
   if (WiFi.status() != WL_CONNECTED)
-    return String("---") + "$";
+    return String(ultimo);
   HTTPClient http;
   try
   {
     http.begin(getBTCAPI);
-    int httpCode = http.GET();
-    if (httpCode == HTTP_CODE_OK)
+    if (http.GET() == HTTP_CODE_OK)
     {
-      String payload = http.getString();
-      DynamicJsonDocument doc(1024);
-      deserializeJson(doc, payload);
-      if (doc.containsKey("data") && doc["data"].containsKey("amount"))
-        bitcoin_price = String(doc["data"]["amount"].as<const char *>());
-      doc.clear();
+      StaticJsonDocument<256> doc; // en la pila, no en el heap
+      if (!deserializeJson(doc, http.getString()))
+      {
+        const char *a = doc["data"]["amount"];
+        if (a)
+        {
+          float p = atof(a);
+          if (p > 0)
+            snprintf(ultimo, sizeof(ultimo), "%d$", (int)p);
+        }
+      }
     }
-    http.end();
   }
   catch (...)
   {
-    http.end();
   }
-  return String((int)bitcoin_price.toFloat()) + "$";
+  http.end();
+  return String(ultimo);
 }
 
 /**************************************************************************
@@ -428,6 +556,8 @@ static void ledSet(uint8_t pin, uint8_t canal, uint8_t brillo)
       ledcWrite(c, 255); // los 3 apagados antes de nada
     ledPwmListo = true;
   }
+  if (m8axLedsApagados)
+    brillo = 0;
   ledcWrite(canal, 255 - brillo);
 }
 
@@ -460,9 +590,84 @@ static void ledMascara(uint8_t m)
   ledSet(LED_PIN_B, 3, (m & 4) ? 255 : 0);
 }
 
+// Pitidos de los LEDs (valen en cualquier pantalla): hora en punto = pi pi, y media = piiii
+#define PITIDO_CORTO_MS 70  // cada destello del "pi pi"
+#define PITIDO_HUECO_MS 110 // silencio entre los dos
+#define PITIDO_LARGO_MS 400 // el "piiii" de la y media
+
+static bool m8axPitidoOn = false; // true mientras suena (nada mas toca los LEDs)
+static bool m8axPitidoNoche = false;
+static uint8_t m8axPitidoPaso = 0;
+static uint8_t m8axPitidoTipo = 0; // 1 = hora en punto, 2 = y media
+static unsigned long m8axPitidoT = 0;
+static int32_t m8axPitidoSlot = -1;
+
+static void m8axLedsTodos(bool on)
+{
+  if (ledPwmListo) // pantallas normales: PWM, respeta el brillo de noche
+  {
+    const uint8_t br = on ? (m8axPitidoNoche ? LED_BRILLO_NOCHE : LED_BRILLO_DIA) : 0;
+    ledSet(LED_PIN, 1, br);
+    ledSet(LED_PIN_G, 2, br);
+    ledSet(LED_PIN_B, 3, br);
+  }
+  else // juegos: digitalWrite, sin niveles de brillo
+  {
+    digitalWrite(LED_PIN, on ? LOW : HIGH);
+    digitalWrite(LED_PIN_G, on ? LOW : HIGH);
+    digitalWrite(LED_PIN_B, on ? LOW : HIGH);
+  }
+}
+
+static void m8axPitidoTick()
+{
+  const unsigned long ahora = millis();
+  if (m8axPitidoOn)
+  {
+    const bool hora = (m8axPitidoTipo == 1);
+    const unsigned long dur = (m8axPitidoPaso % 2 == 0) ? (hora ? PITIDO_CORTO_MS : PITIDO_LARGO_MS) : PITIDO_HUECO_MS;
+    if (ahora - m8axPitidoT < dur)
+      return;
+    m8axPitidoT = ahora;
+    m8axPitidoPaso++;
+    if (m8axPitidoPaso >= (hora ? 3 : 1))
+    {
+      m8axLedsTodos(false);
+      m8axPitidoOn = false;
+    }
+    else
+      m8axLedsTodos(m8axPitidoPaso % 2 == 0);
+    return;
+  }
+
+  static unsigned long ultChk = 0;
+  if (ahora - ultChk < 250)
+    return;
+  ultChk = ahora;
+  const uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+  if (epoch < 1700000000UL)
+    return;
+  const int32_t slot = (int32_t)(epoch / 1800UL);
+  if (slot == m8axPitidoSlot)
+    return;
+  struct tm ti;
+  m8axGmtime(epoch, &ti);
+  if (ti.tm_min % 30 != 0)
+    return;
+  m8axPitidoSlot = slot;
+  m8axPitidoTipo = (ti.tm_min == 0) ? 1 : 2;
+  m8axPitidoNoche = (ti.tm_hour >= 20 || ti.tm_hour < 8);
+  m8axPitidoPaso = 0;
+  m8axPitidoT = ahora;
+  m8axPitidoOn = true;
+  m8axLedsTodos(true);
+}
+
 static void actualizaLeds()
 {
   unsigned long ahora = millis();
+  if (m8axPitidoOn)
+    return; // mientras suena el pitido no se tocan los LEDs
 
   // Detectar bloque minado: solo si el contador SUBE con el minero encendido
   int v = mineria.valids.toInt();
@@ -1023,13 +1228,18 @@ String getPublicIP()
   HTTPClient http;
   String publicIP = "";
 
-  http.begin("http://api.ipify.org"); // Servicio que devuelve la IP pública
-  int httpCode = http.GET();
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
+  http.begin("http://api.ipify.org");
 
-  if (httpCode == HTTP_CODE_OK)
+  if (http.GET() == HTTP_CODE_OK)
   {
-    publicIP = http.getString(); // Obtener la respuesta del servidor
+    publicIP = http.getString();
+    publicIP.trim();
+    if (publicIP.length() < 7 || publicIP.length() > 15 || publicIP.indexOf('.') < 0)
+      publicIP = ""; // no parece una IP, la descarto
   }
+
   http.end();
   return publicIP;
 }
@@ -1136,22 +1346,53 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
   http.end();
   if (latitud != "" && longitud != "")
   {
-    WiFiClientSecure client;
-    client.setInsecure();
-    String urlTemp = "https://wttr.in/" + latitud + "," + longitud + "?format=%t";
-    http.begin(client, urlTemp);
-    httpCode = http.GET();
-    urlTemp.reserve(0);
-    if (httpCode == HTTP_CODE_OK)
+    bool obtenido = false;
+    // Open-Meteo: primero HTTP; si falla, HTTPS
+    for (uint8_t intento = 0; intento < 2 && !obtenido; intento++)
     {
-      temperatura = http.getString();
-      Serial.println("M8AX - Obtenida Temperatura");
+      bool seguro = (intento == 1);
+      String urlTemp = String(seguro ? "https" : "http") + "://api.open-meteo.com/v1/forecast?latitude=" + latitud + "&longitude=" + longitud + "&current=temperature_2m";
+      HTTPClient h2;
+      WiFiClientSecure clientS;
+      h2.setTimeout(8000);
+      if (seguro)
+      {
+        clientS.setInsecure();
+        h2.begin(clientS, urlTemp);
+      }
+      else
+      {
+        h2.begin(urlTemp);
+      }
+      int code = h2.GET();
+      if (code == HTTP_CODE_OK)
+      {
+        String cuerpo = h2.getString();
+        StaticJsonDocument<64> filtro;
+        filtro["current"]["temperature_2m"] = true;
+        DynamicJsonDocument d(256);
+        DeserializationError e = deserializeJson(d, cuerpo, DeserializationOption::Filter(filtro));
+        cuerpo = "";
+        if (!e && !d["current"]["temperature_2m"].isNull())
+        {
+          int t = (int)lroundf(d["current"]["temperature_2m"].as<float>());
+          char buf[16];
+          snprintf(buf, sizeof(buf), "%+d°C", t);
+          temperatura = String(buf); // mismo formato que wttr: +3°C
+          obtenido = true;
+          Serial.println("M8AX - Obtenida Temperatura");
+        }
+        else
+        {
+          Serial.println("M8AX - Error Al Parsear Temperatura");
+        }
+      }
+      else
+      {
+        Serial.printf("M8AX - Error Al Obtener Temperatura %s - HTTP %d\n", seguro ? "HTTPS" : "HTTP", code);
+      }
+      h2.end();
     }
-    else
-    {
-      Serial.println("M8AX - Error Al Obtener Temperatura");
-    }
-    http.end();
   }
   else
   {
@@ -1557,36 +1798,50 @@ void M8AXTicker()
   tft.setTextSize(1);
 }
 
-void nevar3()
+// Nieve generica. Reserva RAM solo mientras dura y la libera al acabar.
+// pausaMs = 0 -> pausa aleatoria 1..20 ms por vuelta
+// colorCadaPixel = true -> color aleatorio en cada pixel
+static void nevarCopos(int n, uint32_t ms, int vel, int pausaMs, bool colorCadaPixel)
 {
-  tft.fillScreen(TFT_BLACK);             // Fondo negro (puedes cambiarlo)
-  const int NUM_COPOS = 500;             // Número de copos de nieve en pantalla
-  static int x[NUM_COPOS], y[NUM_COPOS]; // Coordenadas de los copos
+  uint16_t *buf = (uint16_t *)malloc(n * 2 * sizeof(uint16_t));
+  if (!buf)
+  {
+    delay(ms); // sin memoria: no hay nieve, pero no se cuelga
+    return;
+  }
+  uint16_t *x = buf;
+  uint16_t *y = buf + n;
 
-  // Inicializa copos en posiciones aleatorias
-  for (int i = 0; i < NUM_COPOS; i++)
+  for (int i = 0; i < n; i++)
   {
     x[i] = esp_random() % 536;
     y[i] = esp_random() % 240;
   }
-  unsigned long startTime = millis();
-  while (millis() - startTime < 2000)
+  unsigned long startTimeNev = millis();
+  while (millis() - startTimeNev < ms)
   {
-    for (int i = 0; i < NUM_COPOS; i++)
+    for (int i = 0; i < n; i++)
     {
       tft.drawPixel(x[i], y[i], TFT_BLACK);
-      y[i] += (esp_random() % 5) + 1;
+      y[i] += (esp_random() % vel) + 1;
       if (y[i] > 240)
       {
         y[i] = 0;
         x[i] = esp_random() % 536;
       }
-      colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
+      if (colorCadaPixel)
+        colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
       tft.drawPixel(x[i], y[i], colors[colorI]);
     }
-    int nnumeroAleatorio = esp_random() % 20 + 1;
-    delay(nnumeroAleatorio);
+    delay(pausaMs ? pausaMs : (int)(esp_random() % 20 + 1));
   }
+  free(buf);
+}
+
+void nevar3()
+{
+  tft.fillScreen(TFT_BLACK);
+  nevarCopos(500, 2000, 5, 0, true);
   M8AXTicker();
 }
 
@@ -1699,32 +1954,7 @@ void nevar()
 {
   tft.fillScreen(TFT_BLACK); // Fondo negro (puedes cambiarlo)
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  const int NUM_COPOS = 400;             // Número de copos de nieve en pantalla
-  static int x[NUM_COPOS], y[NUM_COPOS]; // Coordenadas de los copos
-  // Inicializa copos en posiciones aleatorias
-  for (int i = 0; i < NUM_COPOS; i++)
-  {
-    x[i] = (esp_random() % 536); // Genera un número entre 0 y 319
-    y[i] = (esp_random() % 240); // Genera un número entre 0 y 169
-  }
-
-  unsigned long startTime = millis();
-
-  while (millis() - startTime < 5000)
-  {
-    for (int i = 0; i < NUM_COPOS; i++)
-    {
-      tft.drawPixel(x[i], y[i], TFT_BLACK);
-      y[i] += (esp_random() % 4) + 1;
-      if (y[i] > 240)
-      {
-        y[i] = 0;
-        x[i] = esp_random() % 536;
-      }
-      tft.drawPixel(x[i], y[i], colors[colorI]);
-    }
-    delay(35);
-  }
+  nevarCopos(400, 5000, 4, 35, false);
 
   tft.fillScreen(TFT_BLACK);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -1740,33 +1970,7 @@ void nevar2()
 {
   tft.fillScreen(TFT_BLACK); // Fondo negro (puedes cambiarlo)
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  const int NUM_COPOS = 600;             // Número de copos de nieve en pantalla
-  static int x[NUM_COPOS], y[NUM_COPOS]; // Coordenadas de los copos
-
-  // Inicializa copos en posiciones aleatorias
-  for (int i = 0; i < NUM_COPOS; i++)
-  {
-    x[i] = esp_random() % 536;
-    y[i] = esp_random() % 240;
-  }
-
-  unsigned long startTime = millis();
-
-  while (millis() - startTime < 5000)
-  {
-    for (int i = 0; i < NUM_COPOS; i++)
-    {
-      tft.drawPixel(x[i], y[i], TFT_BLACK);
-      y[i] += (esp_random() % 5) + 1;
-      if (y[i] > 240)
-      {
-        y[i] = 0;
-        x[i] = esp_random() % 536;
-      }
-      tft.drawPixel(x[i], y[i], colors[colorI]);
-    }
-    delay(25);
-  }
+  nevarCopos(600, 5000, 5, 25, false);
 
   tft.fillScreen(TFT_BLACK);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -1783,29 +1987,39 @@ void nevarFelicita(const char *texto, int copos, int pausaMs)
 {
   if (copos > 200)
     copos = 200;
-  static int x[200], y[200];
   tft.fillScreen(TFT_BLACK);
-  for (int i = 0; i < copos; i++)
+  uint16_t *buf = (uint16_t *)malloc(copos * 2 * sizeof(uint16_t));
+  if (buf)
   {
-    x[i] = esp_random() % 320;
-    y[i] = esp_random() % 240;
-  }
-  int vel = (copos > 100) ? 5 : 4;
-  unsigned long inicio = millis();
-  while (millis() - inicio < 5000)
-  {
+    uint16_t *x = buf;
+    uint16_t *y = buf + copos;
     for (int i = 0; i < copos; i++)
     {
-      tft.fillRect(x[i], y[i], 2, 2, TFT_BLACK);
-      y[i] += (esp_random() % vel) + 1;
-      if (y[i] >= 240)
-      {
-        y[i] = 0;
-        x[i] = esp_random() % 318;
-      }
-      tft.fillRect(x[i], y[i], 2, 2, TFT_WHITE);
+      x[i] = esp_random() % 320;
+      y[i] = esp_random() % 240;
     }
-    delay(pausaMs);
+    int vel = (copos > 100) ? 5 : 4;
+    unsigned long inicio = millis();
+    while (millis() - inicio < 5000)
+    {
+      for (int i = 0; i < copos; i++)
+      {
+        tft.fillRect(x[i], y[i], 2, 2, TFT_BLACK);
+        y[i] += (esp_random() % vel) + 1;
+        if (y[i] >= 240)
+        {
+          y[i] = 0;
+          x[i] = esp_random() % 318;
+        }
+        tft.fillRect(x[i], y[i], 2, 2, TFT_WHITE);
+      }
+      delay(pausaMs);
+    }
+    free(buf);
+  }
+  else
+  {
+    delay(5000); // sin memoria: sin nieve, pero dura lo mismo
   }
   tft.fillScreen(TFT_BLACK);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -2054,15 +2268,6 @@ const char *convertirTiempo(uint32_t segundos)
   return buffer;
 }
 
-uint32_t floatToUint32(float num)
-{
-  if (num < 0)
-    return 0;
-  if (num > UINT32_MAX)
-    return UINT32_MAX;
-  return static_cast<uint32_t>(round(num));
-}
-
 uint32_t segundosDesdeCompilacion()
 {
   struct tm compileTime = {0};
@@ -2133,24 +2338,24 @@ bool enviarMensajeATelegram(const String &mensaje)
 
   if (client.connect("api.telegram.org", 443))
   {
-    // Un solo bloque con cabecera + cuerpo, creado DESPUÉS de conectar y enviado de una vez
-    uint8_t *pet = (uint8_t *)malloc(total);
-    if (!pet)
-    {
-      Serial.printf("M8AX - Telegram: No Hay RAM Para El Mensaje ( %u Bytes )\n", (unsigned)total);
-      client.stop();
-      return false;
-    }
-    size_t p = head.length();
-    memcpy(pet, head.c_str(), p);
+    // Sin bloques grandes de RAM: se envía por trozos pequeños desde la pila
+    bool fallo = client.write((const uint8_t *)head.c_str(), head.length()) != head.length();
     head = "";
-    memcpy(pet + p, cab.c_str(), cab.length());
-    p += cab.length();
-    for (size_t i = 0; i < n; i++)
-      p += tgCodifica((uint8_t)m[i], (char *)pet + p);
-
-    bool fallo = client.write(pet, p) != p;
-    free(pet);
+    if (!fallo)
+      fallo = client.write((const uint8_t *)cab.c_str(), cab.length()) != cab.length();
+    uint8_t trozo[264];
+    size_t k = 0;
+    for (size_t i = 0; i < n && !fallo; i++)
+    {
+      k += tgCodifica((uint8_t)m[i], (char *)trozo + k);
+      if (k >= 256)
+      {
+        fallo = client.write(trozo, k) != k;
+        k = 0;
+      }
+    }
+    if (!fallo && k)
+      fallo = client.write(trozo, k) != k;
 
     // Telegram a veces tarda en contestar ( la red está ocupada con el minero ): se espera hasta 12 s
     unsigned long t0 = millis();
@@ -2351,6 +2556,8 @@ static bool sdMonta(bool forzar = false)
   sdPonHora();
   if (sdOk)
     return true;
+  if (!forzar && pantallaPesadaActiva())
+    return false; // pantalla gorda: montar la SD cuesta ~27 KB y el minero se queda sin RAM
   if (!forzar && sdFalloEn && millis() - sdFalloEn < 60000UL)
     return false;
   uint32_t antes = ESP.getFreeHeap();
@@ -2406,6 +2613,39 @@ static bool sdMonta(bool forzar = false)
     SD.mkdir("/-M8AX-NerdMinerV2-PG-M8AX-Logs");
   Serial.printf("M8AX - SD %s (RAM Usada: %d Bytes)\n", sdOk ? "Montada" : "No Encontrada", (int)(antes - ESP.getFreeHeap()));
   return sdOk;
+}
+
+// Comprueba si hay tarjeta puesta ( solo CMD0, sin montar: casi no gasta RAM ).
+// Si no hay, deja la SD desmontada y marca la ranura como vacia. Si hay, la marca como buena.
+static bool sdPresencia()
+{
+  hSPI.end(); // libera el bus del tactil para sondear la tarjeta
+  bool hay = false;
+  for (int k = 0; k < 8 && !hay; k++) // 8 pruebas por si una falla de casualidad
+  {
+    hay = sdHayTarjeta();
+    if (!hay)
+      delay(80);
+  }
+  if (!hay)
+  {
+    if (sdOk)
+    {
+      SD.end(); // sin tarjeta: se desmonta
+      sdOk = false;
+    }
+    sdSinTarjeta = true;
+  }
+  else
+  {
+    sdSinTarjeta = false;
+    sdFallosN = 0;
+  }
+  hSPI.begin(TOUCH_CLK, TOUCH_MISO, TOUCH_MOSI, ETOUCH_CS); // el bus vuelve al tactil
+  pinMode(SD_CS, OUTPUT);
+  digitalWrite(SD_CS, HIGH);
+  Serial.printf("M8AX - SD: %s\n", hay ? "Tarjeta Puesta" : "Sin Tarjeta ( Desmontada )");
+  return hay;
 }
 
 String sdEspacioTexto()
@@ -2550,7 +2790,7 @@ static WebServer web(80);
 
 #define WEB_USER "M8AX-Minero"
 #define WEB_PASS "MinaTuPasta"
-#define WEB_RAM_MIN 30000
+#define WEB_RAM_MIN 16000
 
 static const char WEB_CSS[] PROGMEM =
     "<!doctype html><meta charset=utf-8>"
@@ -2641,14 +2881,51 @@ static const char WEB_CSS[] PROGMEM =
     ".then(function(t){document.getElementById('pq').textContent=t=='ON'?'Parar Parpadeo':'Parpadear 60 s'})"
     ".catch(function(){alert('Error')});"
     "return false}"
+    "function ld(){"
+    "fetch('/led',{method:'POST'})"
+    ".then(function(r){return r.text()})"
+    ".then(function(t){document.getElementById('ld').textContent=t=='ON'?'Apagar LEDs':'Encender LEDs'})"
+    ".catch(function(){alert('Error')});"
+    "return false}"
+    "var bt=0;function bv(s,g){"
+    "var n=Date.now();if(!g&&n-bt<200)return;bt=n;"
+    "fetch('/b?v='+s.value+(g?'&g=1':''),{method:'POST'}).catch(function(){})}"
     "function st(){"
-    "var z=document.getElementById('lz'),q=document.getElementById('pq');if(!z||!q)return;"
+    "var z=document.getElementById('lz'),q=document.getElementById('pq'),d=document.getElementById('ld');if(!z||!q||!d)return;"
     "fetch('/e').then(function(r){return r.text()}).then(function(t){"
     "var a=t.split(',');"
     "z.textContent=a[0]=='1'?'Apagar Pantalla':'Encender Pantalla';"
-    "q.textContent=a[1]=='1'?'Parar Parpadeo':'Parpadear 60 s'"
+    "q.textContent=a[1]=='1'?'Parar Parpadeo':'Parpadear 60 s';"
+    "d.textContent=a[2]=='1'?'Apagar LEDs':'Encender LEDs'"
     "}).catch(function(){})}"
     "setInterval(st,3000);"
+
+    /* MENSAJE DIBUJADO */
+    "var pd=0,px=0,py=0,ci=1,"
+    "PAL=['','#ffffff','#ff0000','#00ff00','#0000ff','#ffff00','#00ffff','#ff00ff','#ff8000','#ff80c0','#8000ff','#804000','#808080','#80ff80','#80c0ff','#000000'];"
+    "function pI(){var c=document.getElementById('pz');if(!c)return;"
+    "var x=c.getContext('2d');x.lineCap='round';x.lineJoin='round';"
+    "function g(e){var r=c.getBoundingClientRect();return[(e.clientX-r.left)*160/r.width,(e.clientY-r.top)*120/r.height]}"
+    "function t(a){x.strokeStyle=PAL[ci];x.lineWidth=document.getElementById('pg').value*1;x.beginPath();x.moveTo(px,py);x.lineTo(a[0],a[1]);x.stroke();px=a[0];py=a[1]}"
+    "c.addEventListener('pointerdown',function(e){e.preventDefault();c.setPointerCapture(e.pointerId);pd=1;var a=g(e);px=a[0];py=a[1];t([a[0]+.01,a[1]])});"
+    "c.addEventListener('pointermove',function(e){if(pd)t(g(e))});"
+    "c.addEventListener('pointerup',function(){pd=0});"
+    "c.addEventListener('pointercancel',function(){pd=0});"
+    "document.getElementById('pf').addEventListener('input',function(){c.style.background=this.value});"
+    "var pp=document.getElementById('pp');"
+    "for(var j=1;j<16;j++){var s=document.createElement('span');s.style.cssText='display:inline-block;width:22px;height:22px;margin:2px;border-radius:4px;cursor:pointer;border:2px solid #555;background:'+PAL[j];"
+    "s.onclick=(function(j,s){return function(){ci=j;var a=pp.children;for(var k=0;k<a.length;k++)a[k].style.borderColor='#555';s.style.borderColor='#fff'}})(j,s);pp.appendChild(s)}"
+    "pp.children[0].style.borderColor='#fff'}"
+    "document.addEventListener('DOMContentLoaded',pI);"
+    "function pb(){var c=document.getElementById('pz');c.getContext('2d').clearRect(0,0,160,120);return false}"
+    "function pe(){var c=document.getElementById('pz'),d=c.getContext('2d').getImageData(0,0,160,120).data,s='',i,j,k,bd,bj,dr,dg,db,dd,R=[],G=[],B=[];"
+    "for(j=1;j<16;j++){R[j]=parseInt(PAL[j].substr(1,2),16);G[j]=parseInt(PAL[j].substr(3,2),16);B[j]=parseInt(PAL[j].substr(5,2),16)}"
+    "for(i=0;i<19200;i++){k=i*4;if(d[k+3]<=100){s+='0';continue}bd=1e9;bj=1;for(j=1;j<16;j++){dr=d[k]-R[j];dg=d[k+1]-G[j];db=d[k+2]-B[j];dd=dr*dr+dg*dg+db*db;if(dd<bd){bd=dd;bj=j}}s+=bj.toString(16)}"
+    "if(s.replace(/0/g,'')==''){alert('Dibuja Algo Primero');return false}"
+    "var fd=new FormData();fd.append('d',new Blob([s]),'d.txt');"
+    "fetch('/m?f='+document.getElementById('pf').value.slice(1),{method:'POST',body:fd})"
+    ".then(function(r){return r.text().then(function(t){alert(r.ok?'Mensaje En La Pantalla Del Minero':t)})})"
+    ".catch(function(){alert('Error')});return false}"
 
     /* NODOS ANIMADOS */
     "(()=>{"
@@ -2710,6 +2987,7 @@ static unsigned long m8axParpIni = 0, m8axParpUlt = 0;
 
 static void m8axParpadeoTick()
 {
+  m8axPitidoTick();
   if (!m8axParp)
     return;
   const unsigned long ahora = millis();
@@ -2772,12 +3050,261 @@ static const char *const WEB_PANT[] = {
     "Simon - Juego De Memoria Simon",                                                      // 41 Simon
     "Conecta 4 - El 4 En Raya Contra La CPU",                                              // 42 Conecta4
     "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 43 m8axScreen3
-    "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal"};                            // 44 m8axScreen4
+    "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal",                             // 44 m8axScreen4
+    "Mensaje - Dibujo Enviado Desde La Web"};                                              // 45 Mensaje
 #define WEB_NPANT ((int)(sizeof(WEB_PANT) / sizeof(WEB_PANT[0])))
+
+/***************************************************************************
+ *  MENSAJE DIBUJADO DESDE LA WEB
+ *
+ *  En la web hay un cuadro para pintar con el ratón ( o el dedo ). Al pulsar
+ *  "Enviar A La Pantalla" el dibujo viaja al minero ( 160x120 puntos, 9600
+ *  bytes de heap solo mientras el mensaje está en pantalla ), el minero salta a la pantalla
+ *  Mensaje ( la última del array ) y se queda ahí hasta que se toque la
+ *  pantalla. Mientras tanto sigue minando y sigue enviando Telegram y guardando en la SD ( si están
+ *  configurados ). El dibujo no se pierde: su buffer no se libera al enviar.
+ *
+ *  Al enviar se apunta en qué pantalla estabas y si el cambio automático
+ *  estaba activado. Al tocar la pantalla ( donde sea ) el mensaje se borra,
+ *  se vuelve a esa pantalla y el automático queda como estaba. Si desde la
+ *  web eliges otra pantalla en el selector, se va a esa sin volver atrás.
+ *
+ *    M46_AUTO            1 = versión PA ( con cambio automático ), 0 = no PA
+ *    M46_W / M46_H       tamaño del dibujo ( 320 y 240 tienen que ser múltiplos
+ *                        de ellos, y el JS de la web tiene los mismos números )
+ ***************************************************************************/
+#define M46_AUTO 0 // <<< 1 = PA, 0 = no PA   ( en el NORMAL pon 0 )
+#define M46_W 160
+#define M46_H 120
+#define M46_BYTES ((M46_W * M46_H) / 2)
+
+static_assert((M46_W * M46_H) % 2 == 0 && 320 % M46_W == 0 && 240 % M46_H == 0 && 320 / M46_W == 240 / M46_H, "M46: Tamaño No Valido");
+
+static uint8_t *m46Buf = nullptr; // se reserva al enviar el mensaje y se libera al salir ( 0 bytes el resto del tiempo )
+static uint16_t m46Fondo = TFT_BLACK;
+static bool m46Hay = false;      // hay un dibujo guardado
+static bool m46Mostrado = false; // ya se pintó en la pantalla del minero
+static int m46Previa = 0;        // pantalla en la que estabas antes de enviar el mensaje
+#if M46_AUTO
+static bool m46AutoPrevio = false; // y si el cambio automático estaba activado
+#endif
+
+// Libera solo la memoria del dibujo
+static void m46SoltarBuf()
+{
+  if (m46Buf)
+  {
+    free(m46Buf);
+    m46Buf = nullptr;
+  }
+}
+
+// Borra el mensaje y libera su memoria
+static void m46Libera()
+{
+  m46Hay = false;
+  m46Mostrado = false;
+  m46SoltarBuf();
+}
+
+// Paleta de 15 colores ( el 0 = vacio ). Tiene que ser IGUAL que PAL[] del JS de la web
+static const uint32_t M46_RGB[16] = {0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0x00FFFF, 0xFF00FF,
+                                     0xFF8000, 0xFF80C0, 0x8000FF, 0x804000, 0x808080, 0x80FF80, 0x80C0FF, 0x000000};
+
+static inline uint8_t m46Px(int x, int y)
+{
+  const int i = y * M46_W + x;
+  const uint8_t b = m46Buf[i >> 1];
+  return (i & 1) ? (b >> 4) : (b & 15);
+}
+
+static inline uint16_t m46Color565(uint8_t i)
+{
+  const uint32_t v = M46_RGB[i & 15];
+  return tft.color565((v >> 16) & 255, (v >> 8) & 255, v & 255);
+}
+
+static void m46Dibuja()
+{
+  if (!m46Hay || !m46Buf)
+  {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(3);
+    tft.setCursor(50, 85);
+    tft.print("Sin Mensaje");
+    tft.setTextSize(2);
+    tft.setCursor(40, 130);
+    tft.print("Dibuja Uno En La Web");
+    return;
+  }
+  const int E = 320 / M46_W; // cada punto del dibujo = E x E puntos de la pantalla
+  tft.fillScreen(m46Fondo);
+  for (int y = 0; y < M46_H; y++)
+  {
+    int x = 0;
+    while (x < M46_W)
+    {
+      const uint8_t c = m46Px(x, y);
+      if (!c)
+      {
+        x++;
+        continue;
+      }
+      const int x0 = x;
+      while (x < M46_W && m46Px(x, y) == c)
+        x++;
+      tft.fillRect(x0 * E, y * E, (x - x0) * E, E, m46Color565(c));
+    }
+  }
+}
+
+// Pantalla "Mensaje": pinta el dibujo cuando hace falta y deja los LEDs como en las demás
+void esp32_2432S028R_MensajeScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed);
+#if M46_AUTO
+  if (!m46Hay && autoPantallas) // sin mensaje no se pierde un minuto aquí: salta a la siguiente
+  {
+    currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+    return;
+  }
+#endif
+  if (hasChangedScreen)
+  {
+    hasChangedScreen = false;
+    m46Dibuja();
+    m46Mostrado = m46Hay;
+  }
+  manejandoLeds(mineria.currentHashRate.toFloat());
+}
+
+// Se llama desde el selector de la web: se va a otra pantalla sin volver atrás
+static void m46Descarta()
+{
+  m46Libera();
+}
+
+// Se llama en cada fotograma: si se tocó la pantalla Mensaje, se borra y se vuelve a donde estabas
+static void m46Vigila()
+{
+  if (m46Mostrado && currentDisplayDriver->current_cyclic_screen != currentDisplayDriver->num_cyclic_screens - 1)
+  {
+    m46Libera();
+    currentDisplayDriver->current_cyclic_screen = m46Previa; // vuelve a la pantalla que estaba
+#if M46_AUTO
+    autoPantallas = m46AutoPrevio; // y el cambio automático como estaba
+    lastAutoChange = millis();     // el minuto empieza de cero
+#endif
+    hasChangedScreen = true;
+  }
+}
+
+static int m46Hex(char c)
+{
+  if (c >= '0' && c <= '9')
+    return c - '0';
+  if (c >= 'a' && c <= 'f')
+    return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F')
+    return c - 'A' + 10;
+  return -1;
+}
+
+static uint16_t m46Color(const String &s, uint16_t def)
+{
+  if (s.length() != 6)
+    return def;
+  uint32_t v = 0;
+  for (int i = 0; i < 6; i++)
+  {
+    const int h = m46Hex(s[i]);
+    if (h < 0)
+      return def;
+    v = (v << 4) | (uint32_t)h;
+  }
+  return tft.color565((v >> 16) & 255, (v >> 8) & 255, v & 255);
+}
+
+static int m46N = 0; // caracteres recibidos
+static bool m46Ok = false;
+
+// Recibe el dibujo por trozos y lo mete directamente en m46Buf ( sin String ni bloques grandes )
+static void webMensajeSube()
+{
+  HTTPUpload &up = web.upload();
+  if (up.status == UPLOAD_FILE_START)
+  {
+    m46N = 0;
+    m46Ok = web.authenticate(WEB_USER, WEB_PASS);
+    if (m46Ok)
+    {
+      m46Hay = false; // mientras llega, no hay dibujo válido ( solo si la clave es correcta )
+      if (!m46Buf)
+        m46Buf = (uint8_t *)malloc(M46_BYTES);
+      if (!m46Buf)
+        m46Ok = false; // sin RAM libre
+    }
+  }
+  else if (up.status == UPLOAD_FILE_WRITE && m46Ok)
+  {
+    for (size_t k = 0; k < up.currentSize; k++)
+    {
+      const int h = m46Hex((char)up.buf[k]);
+      if (h < 0 || m46N >= M46_W * M46_H)
+      {
+        m46Ok = false;
+        break;
+      }
+      if (m46N & 1)
+        m46Buf[m46N >> 1] |= (uint8_t)(h << 4);
+      else
+        m46Buf[m46N >> 1] = (uint8_t)h;
+      m46N++;
+    }
+  }
+  else if (up.status == UPLOAD_FILE_ABORTED)
+  {
+    m46Ok = false;
+    if (!m46Hay)
+      m46SoltarBuf(); // subida cortada: se suelta la memoria
+  }
+}
+
+// POST /m?f=RRGGBB  ( multipart, el dibujo llega por webMensajeSube )
+static void webMensaje()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  if (!m46Ok || m46N != M46_W * M46_H)
+  {
+    if (!m46Hay)
+      m46SoltarBuf();
+    return web.send(400, "text/plain; charset=utf-8", "Mensaje No Valido O Sin RAM");
+  }
+  m46Fondo = m46Color(web.arg("f"), TFT_BLACK);
+  if (currentDisplayDriver->current_cyclic_screen != currentDisplayDriver->num_cyclic_screens - 1)
+  {
+    m46Previa = currentDisplayDriver->current_cyclic_screen; // se apunta dónde estabas ( solo la primera vez )
+#if M46_AUTO
+    m46AutoPrevio = autoPantallas;
+#endif
+  }
+  m46Hay = true;
+  m46Mostrado = false;
+#if M46_AUTO
+  autoPantallas = false; // se queda parado en el mensaje hasta que se toque
+#endif
+  bloqueAvisoActivo = false;
+  currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->num_cyclic_screens - 1; // Mensaje = la última
+  hasChangedScreen = true;
+  Serial.println("M8AX - Mensaje Dibujado Recibido Desde La Web");
+  web.send(200, "text/plain; charset=utf-8", "OK");
+}
 
 static void webBarra()
 {
-  char l[220];
+  char l[360];
   int act = currentDisplayDriver->current_cyclic_screen;
   int n = currentDisplayDriver->num_cyclic_screens;
   webEnv("<div class=m><select onchange='ps(this)'>");
@@ -2789,9 +3316,17 @@ static void webBarra()
       snprintf(l, sizeof(l), "<option value=%d%s>%02d - Pantalla %d</option>", i, i == act ? " selected" : "", i + 1, i + 1);
     webEnv(l);
   }
-  snprintf(l, sizeof(l), "</select><span class=b id=lz onclick='return lz()'>%s</span><span class=b id=pq onclick='return pq()'>%s</span></div>",
-           m8axPantallaOn ? "Apagar Pantalla" : "Encender Pantalla", m8axParp ? "Parar Parpadeo" : "Parpadear 60 s");
+  snprintf(l, sizeof(l), "</select><span class=b id=lz onclick='return lz()'>%s</span><span class=b id=pq onclick='return pq()'>%s</span><span class=b id=ld onclick='return ld()'>%s</span></div>",
+           m8axPantallaOn ? "Apagar Pantalla" : "Encender Pantalla", m8axParp ? "Parar Parpadeo" : "Parpadear 60 s",
+           m8axLedsApagados ? "Encender LEDs" : "Apagar LEDs");
   webEnv(l);
+  snprintf(l, sizeof(l), "<div class=m>Brillo <input type=range min=10 max=255 value=%d style='width:70%%;vertical-align:middle' oninput='bv(this,0)' onchange='bv(this,1)'></div>", (int)Settings.Brightness);
+  webEnv(l);
+  webEnv("<div class=m>Dejar Mensaje En El Minero<br>"
+         "<canvas id=pz width=160 height=120 style='width:100%;max-width:480px;aspect-ratio:4/3;background:#000;border:1px solid #f7931a;border-radius:6px;touch-action:none;cursor:crosshair;image-rendering:pixelated;margin:6px 0'></canvas><br>"
+         "Tinta <span id=pp></span><br>"
+         "Fondo <input type=color id=pf value=#000000> Grosor <input type=range id=pg min=1 max=10 value=3 style='width:90px;vertical-align:middle'><br>"
+         "<span class=b onclick='return pb()'>Borrar</span><span class=b onclick='return pe()'>Enviar A La Pantalla</span></div>");
 }
 
 static void webPantalla()
@@ -2801,6 +3336,7 @@ static void webPantalla()
   int n = web.arg("n").toInt();
   if (!web.hasArg("n") || n < 0 || n >= currentDisplayDriver->num_cyclic_screens)
     return web.send(400, "text/plain; charset=utf-8", "Pantalla No Valida");
+  m46Descarta();
   bloqueAvisoActivo = false;
   currentDisplayDriver->current_cyclic_screen = n;
   web.send(200, "text/plain; charset=utf-8", "OK");
@@ -2833,11 +3369,55 @@ static void webParpadeo()
   web.send(200, "text/plain; charset=utf-8", m8axParp ? "ON" : "OFF");
 }
 
+static void webLeds()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  m8axLedsApagados = !m8axLedsApagados;
+  {
+    Preferences pf;
+    if (pf.begin("m8axled", false))
+    {
+      pf.putBool("off", m8axLedsApagados);
+      pf.end();
+    }
+  }
+  if (m8axLedsApagados) // se apagan ya, sin esperar al siguiente ciclo de LEDs
+  {
+    if (ledPwmListo)
+      for (uint8_t c = 1; c <= 3; c++)
+        ledcWrite(c, 255);
+    digitalWrite(LED_PIN, HIGH);
+    digitalWrite(LED_PIN_G, HIGH);
+    digitalWrite(LED_PIN_B, HIGH);
+  }
+  web.send(200, "text/plain; charset=utf-8", m8axLedsApagados ? "OFF" : "ON");
+}
+
+static void webBrillo()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  if (!web.hasArg("v"))
+    return web.send(400, "text/plain; charset=utf-8", "Falta v");
+  int v = web.arg("v").toInt();
+  if (v < 10)
+    v = 10;
+  if (v > 255)
+    v = 255;
+  Settings.Brightness = v;
+  if (m8axPantallaOn && !m8axParp)
+    ledcWrite(0, v); // si la pantalla esta apagada o parpadeando, ya lo aplican ellas con el nuevo valor
+  if (web.hasArg("g"))
+    nvMem.saveConfig(&Settings); // solo al soltar el slider
+  web.send(200, "text/plain; charset=utf-8", "OK");
+}
+
 static void webEstado()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
-  char r[4] = {m8axPantallaOn ? '1' : '0', ',', m8axParp ? '1' : '0', 0};
+  char r[6] = {m8axPantallaOn ? '1' : '0', ',', m8axParp ? '1' : '0', ',', m8axLedsApagados ? '0' : '1', 0};
   web.sendHeader("Cache-Control", "no-store");
   web.send(200, "text/plain; charset=utf-8", r);
 }
@@ -3094,6 +3674,16 @@ static void webListar()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (pantallaPesadaActiva())
+  {
+    web.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    web.send(200, "text/html; charset=utf-8", "");
+    web.sendContent(WEB_CSS, sizeof(WEB_CSS) - 1);
+    webBarra();
+    webEnv("<div class=m><b>Pantalla Pesada: Elige Otra Para Ver La SD</b></div></main>");
+    web.sendContent("");
+    return;
+  }
   if (!sdMonta())
   {
     web.setContentLength(CONTENT_LENGTH_UNKNOWN);
@@ -3295,6 +3885,9 @@ void webAtender()
     web.on("/s", HTTP_POST, webPantalla);
     web.on("/l", HTTP_POST, webPantallaLuz);
     web.on("/p", HTTP_POST, webParpadeo);
+    web.on("/led", HTTP_POST, webLeds);
+    web.on("/b", HTTP_POST, webBrillo);
+    web.on("/m", HTTP_POST, webMensaje, webMensajeSube);
     web.on("/e", webEstado);
     web.onNotFound(webNoEncontrado);
     web.begin();
@@ -3407,7 +4000,18 @@ bool recopilaTelegram()
   cadenaEnvio += "Tiempo Minando - " + (mineria.timeMining.substring(0, mineria.timeMining.indexOf(" ")).length() == 1 ? "0" + mineria.timeMining.substring(0, mineria.timeMining.indexOf(" ")) : mineria.timeMining.substring(0, mineria.timeMining.indexOf(" "))) + " Días" + mineria.timeMining.substring(mineria.timeMining.indexOf(" ") + 1) + "\n";
   cadenaEnvio += "HR Actual - " + mineria.currentHashRate + " KH/s ( MAX - " + String(maxkh) + " | MIN - " + String(minkh) + " )\n";
   cadenaEnvio += "Temp. De CPU - " + mineria.temp + "° ( MAX - " + String(maxtemp) + "° | MIN - " + String(mintemp) + "° ) | " + obtenerEstadoTemperatura(mineria.temp.toInt()) + "\n";
-  cadenaEnvio += "RAM Libre - " + String(ESP.getFreeHeap()) + " Bytes\n";
+  cadenaEnvio += "RAM Libre - " + String(ESP.getFreeHeap()) + " Bytes | Max Bloque - " + String(ESP.getMaxAllocHeap()) + " | Último Reinicio - " + motivoReinicio() + "\n";
+  if (migaPrevPantalla >= 0)
+    cadenaEnvio += "Reinicio En Pantalla - " + String(migaPrevPantalla) + (migaPrevEnvio ? " | Env. Telegram\n" : " | Sin Envío\n");
+  if (startTime > 0) // hora a la que arrancó el minero ( la del último reinicio, con unos segundos de margen )
+  {
+    struct tm tmA;
+    m8axGmtime((uint32_t)startTime, &tmA);
+    char bufA[64];
+    snprintf(bufA, sizeof(bufA), "Último Arranque - %02d/%02d/%04d - %02d:%02d:%02d\n",
+             tmA.tm_mday, tmA.tm_mon + 1, tmA.tm_year + 1900, tmA.tm_hour, tmA.tm_min, tmA.tm_sec);
+    cadenaEnvio += bufA;
+  }
   cadenaEnvio += sdEspacioTexto() + "\n";
   cadenaEnvio += "Plantillas De Bloque - " + mineria.templates + "\n";
   cadenaEnvio += "Shares Enviados A La Pool - " + mineria.completedShares + "\n";
@@ -3452,12 +4056,17 @@ bool recopilaTelegram()
   cadenaEnvio += F("\n------------------------------------------------------------------------------------------------");
   bool botOk = (BOT_TOKEN != "NO CONFIGURADO" && CHAT_ID != "NO CONFIGURADO");
   bool enviado = true;
-  if (!sdGuardadoCiclo) // el mensaje del ciclo entra en la cola una sola vez: ya no se pierde aunque la SD falle
+  if (!sdSinTarjeta) // sin tarjeta no se encola ni se intenta grabar: seria trabajo inutil
   {
-    sdEncola(cadenaEnvio);
-    sdGuardadoCiclo = true;
+    if (!sdGuardadoCiclo) // el mensaje del ciclo entra en la cola una sola vez: ya no se pierde aunque la SD falle
+    {
+      sdEncola(cadenaEnvio);
+      sdGuardadoCiclo = true;
+    }
+    sdVuelcaCola();
   }
-  sdVuelcaCola();
+  else if (sdGuardaTelegram(cadenaEnvio)) // no se detectó tarjeta: un solo intento por si la detección falló ( sin encolar )
+    Serial.println("M8AX - SD: Tarjeta Detectada Al Grabar, Mensaje Guardado...");
   Serial.printf("M8AX - Tamaño Del Mensaje: %u Caracteres\n", (unsigned)cadenaEnvio.length());
   if (botOk)
     enviado = enviarMensajeATelegram(cadenaEnvio);
@@ -3595,6 +4204,14 @@ void esp32_2432S028R_Init(void)
     Serial.println("M8AX - Inicialización Errónea");
     return;
   }
+  {
+    Preferences pf;
+    if (pf.begin("m8axled", false))
+    {
+      m8axLedsApagados = pf.getBool("off", false);
+      pf.end();
+    }
+  }
   pinMode(LED_PIN, OUTPUT);
   pinMode(LED_PIN_B, OUTPUT);
   pinMode(LED_PIN_G, OUTPUT);
@@ -3704,6 +4321,8 @@ Cripto criptos[NUM_CRIPTOS] = {
     {"ATOMUSDT", "ATOM", 0}};
 
 unsigned long ultimaActualizacionCriptos = 0;
+unsigned long ultimaRotacionCriptos = 0; // última vez que cambió de página la barra
+bool preciosCriptosOk = false;           // true si la última petición de precios fue bien
 unsigned long ultimoOkCriptos = 0;
 
 bool obtenerPreciosCriptos()
@@ -3861,9 +4480,9 @@ String bloqueCriptos()
     r += '\n';
   }
   if (ultimoOkCriptos == 0)
-    r += "AVISO - Binance No Ha Contestado Desde Que Arrancó El Minero, Aún No Hay Precios\n";
+    r += "\n  AVISO - Binance No Ha Contestado Desde Que Arrancó El Minero, Aún No Hay Precios\n";
   else if ((millis() - ultimoOkCriptos) / 60000UL >= 10)
-    r += "AVISO - Binance No Contesta Desde Hace " + String((millis() - ultimoOkCriptos) / 60000UL) + " Min, Los Precios De Arriba Son De Entonces\n";
+    r += "\n  AVISO - Binance No Contesta Desde Hace " + String((millis() - ultimoOkCriptos) / 60000UL) + " Min, Los Precios De Arriba Son De Entonces\n";
   return r;
 }
 
@@ -3880,7 +4499,8 @@ const int BARRA_ETIQ_DY = 3;            // bajada extra de símbolo y USDT para 
 const uint16_t BARRA_COLOR_SUBE = 0x07E0; // verde brillante
 const uint16_t BARRA_COLOR_BAJA = 0xFC00; // naranja brillante
 const char *BARRA_PIE[3] = {"opensea.io/m8ax", " youtube.com/m8ax", "\\\\\\ By M8AX ///"};
-const unsigned long BARRA_REFRESCO_MS = 60000; // cada cuántos ms se repinta la barra y se piden precios (60000 = 60 s)
+const unsigned long BARRA_REFRESCO_MS = 60000; // cada cuántos ms se repinta la barra
+const unsigned long BARRA_PRECIOS_MS = 300000; // cada cuántos ms se piden precios nuevos (300000 = 5 min)
 
 /***********************************************************************************************
  *
@@ -4155,18 +4775,26 @@ void printPoolData()
   {
     if (Settings.PoolAddress != "tn.vkbit.com")
     {
-      background.deleteSprite(); // libera un sprite viejo que haya dejado otra pantalla
-      // Precios: como mucho 1 petición cada 60 segundos. Cada petición cambia de página.
-      if (ultimaActualizacionCriptos == 0 || millis() - ultimaActualizacionCriptos > BARRA_REFRESCO_MS)
+      background.deleteSprite();                                             // libera un sprite viejo que haya dejado otra pantalla
+                                                                             // Precios: como mucho 1 petición cada 300 segundos. Cada petición cambia de página.
+      bool sinPrecios = (ultimoOkCriptos == 0);                              // todavía no ha llegado ningún precio desde el arranque
+      unsigned long esperaPrecios = sinPrecios ? 15000UL : BARRA_PRECIOS_MS; // sin precios, reintenta pronto
+      if ((ultimaActualizacionCriptos == 0 || millis() - ultimaActualizacionCriptos > esperaPrecios) && (sinPrecios || !pantallaPesadaActiva()))
       {
-        bool ok = obtenerPreciosCriptos();
+        preciosCriptosOk = obtenerPreciosCriptos();
         Serial.printf("M8AX - Stack Libre Minimo: %u Bytes\n", (unsigned)uxTaskGetStackHighWaterMark(NULL));
-        if (ok && ultimaActualizacionCriptos != 0) // solo cambia de página si llegaron precios nuevos
-          paginaCriptos = (paginaCriptos + 1) % (NUM_CRIPTOS / 6);
+        if (ultimaActualizacionCriptos == 0)
+          ultimaRotacionCriptos = millis(); // la primera vez no cambia de página
         ultimaActualizacionCriptos = millis();
       }
+      // Cada minuto cambia de página con los precios que ya hay, si la última petición fue bien
+      if (millis() - ultimaRotacionCriptos > BARRA_REFRESCO_MS)
+      {
+        if (preciosCriptosOk)
+          paginaCriptos = (paginaCriptos + 1) % (NUM_CRIPTOS / 6);
+        ultimaRotacionCriptos = millis();
+      }
       mPoolUpdate = millis();
-
       // 1) Fondo completo de la barra (borra todo lo anterior)
       if (bottomScreenBlue)
         tft.pushImage(0, 170, 320, 70, bottonPoolScreen);
@@ -4560,7 +5188,7 @@ void esp32_2432S028R_ClockScreen(unsigned long mElapsed)
   campo(F_RELOJ, 170, 139, 85, 22, alturabloque.c_str(), cache[K_ALTURA], 18, TFT_BLACK, M8_DER);
   campoLibre(F_RELOJ, 202, 3, 97, 24, prebitco.c_str(), cache[K_PRECIO], FSSB9, TFT_BLACK);
   campoLibre(F_RELOJ, 145, 42, 154, 33, horaFormateada, cache[K_HORA], FF23, TFT_WHITE);
-  campoLibre(F_RELOJ, 129, 80, 170, 27, fechaFormateada, cache[K_FECHA], FF23, TFT_WHITE);
+  campoLibre(F_RELOJ, 125, 80, 174, 27, fechaFormateada, cache[K_FECHA], FF23, TFT_WHITE);
 
   tft.startWrite();
   barraGruesa(124, 312, 117, (long)(312 - 124) * (segundosDelAno / 60) / (segundosTotalesDelAno / 60), ant[0]);
@@ -4735,7 +5363,7 @@ void RelojDeNumeros(unsigned long mElapsed)
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   tft.setTextColor(colors[colorI]);
   tft.print(String(mineria.currentHashRate.c_str()) + " KH/s");
-  if (millonario == 1)
+  if (millonario > 0)
   {
     tft.setCursor(250, 72);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -6583,19 +7211,22 @@ void esp32_2432S028R_PongScreen(unsigned long mElapsed)
 #define LIFE_HIST 24       // generaciones recordadas para detectar repeticion
 #define LIFE_MAX_GEN 3000  // reinicia aunque no se repita
 #define LIFE_PAUSE_MS 1000 // pausa mostrando el dibujo final antes de reiniciar
+#define LIFE_N (LIFE_W * LIFE_H)
 
 struct LifeState
 {
   bool init;
   bool needSeed;
-  uint8_t age[LIFE_W * LIFE_H];   // 0 = muerta, 1..255 = edad
-  uint8_t shown[LIFE_W * LIFE_H]; // banda de color pintada ahora (0 = negro)
+  uint8_t *age;   // 0 = muerta, 1..255 = edad (apunta dentro de lifeBuf)
+  uint8_t *shown; // banda de color pintada ahora (0 = negro)
+  uint8_t *nx;    // copia temporal de lifeStep
   uint32_t gen;
   uint32_t hist[LIFE_HIST];
   uint8_t histN;
   unsigned long pauseUntil;
 };
 static LifeState lf = {false};
+static uint8_t *lifeBuf = NULL;
 
 static const uint16_t LIFE_COLORS[7] = {0x0000, 0xFFFF, 0x07FF, 0x07E0, 0xFFE0, 0xFD20, 0xF81F};
 
@@ -6619,7 +7250,7 @@ static inline uint8_t lifeBand(uint8_t a)
 // Semilla simetrica: se rellena un cuarto al azar y se refleja en los otros tres
 static void lifeSeed()
 {
-  memset(lf.age, 0, sizeof(lf.age));
+  memset(lf.age, 0, LIFE_N);
   for (int y = 0; y < LIFE_H / 2; y++)
   {
     for (int x = 0; x < LIFE_W / 2; x++)
@@ -6644,7 +7275,7 @@ static void lifeSeed()
 // Devuelve cuantas celdas hay vivas y un hash del estado para detectar repeticiones.
 static int lifeStep(uint32_t &hash)
 {
-  static uint8_t nx[LIFE_W * LIFE_H];
+  uint8_t *nx = lf.nx;
   int alive = 0;
   hash = 2166136261u;
   for (int y = 0; y < LIFE_H; y++)
@@ -6671,7 +7302,7 @@ static int lifeStep(uint32_t &hash)
       hash = (hash ^ (r ? 1u : 0u)) * 16777619u;
     }
   }
-  memcpy(lf.age, nx, sizeof(nx));
+  memcpy(lf.age, nx, LIFE_N);
   return alive;
 }
 
@@ -6681,7 +7312,7 @@ static void lifeDrawCells(bool force)
   if (force)
   {
     tft.fillRect(0, 0, 320, LIFE_H * LIFE_CS, TFT_BLACK);
-    memset(lf.shown, 0, sizeof(lf.shown));
+    memset(lf.shown, 0, LIFE_N);
   }
   for (int y = 0; y < LIFE_H; y++)
   {
@@ -6720,13 +7351,24 @@ void esp32_2432S028R_LifeScreen(unsigned long mElapsed)
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
 
   bool redraw = hasChangedScreen;
-  if (!lf.init)
+  if (!lifeBuf)
   {
-    lf.init = true;
+    liberaPantallasMem();
+    lifeBuf = (uint8_t *)malloc(3 * LIFE_N);
+    if (!lifeBuf)
+    {
+      Serial.println("M8AX - Life: No Hay RAM Libre");
+      delay(1000);
+      return;
+    }
+    lf.age = lifeBuf;
+    lf.shown = lifeBuf + LIFE_N;
+    lf.nx = lifeBuf + 2 * LIFE_N;
     lf.needSeed = false;
     lifeSeed();
     redraw = true;
   }
+  const int lifeMiPantalla = currentDisplayDriver->current_cyclic_screen;
 
   if (redraw)
   {
@@ -6861,6 +7503,13 @@ void esp32_2432S028R_LifeScreen(unsigned long mElapsed)
   pongLeds(false); // por si salimos con los LEDs encendidos
   tft.setTextPadding(0);
   tft.setTextDatum(TL_DATUM);
+
+  if (currentDisplayDriver->current_cyclic_screen != lifeMiPantalla)
+  {
+    free(lifeBuf);
+    lifeBuf = NULL;
+    lf.age = lf.shown = lf.nx = NULL;
+  }
 
   cuentita++;
   if (cuentita == 15)
@@ -9474,8 +10123,8 @@ void tDisplay_Primos(unsigned long mElapsed)
 #define CHF_ENR 4   // enroque
 #define CHF_DOBLE 8 // peon que sale de dos en dos
 
-#define CH_MAXMOV 128
-#define CH_MAXPLY 16 // plies maximos de la busqueda (incluye la busqueda de capturas)
+#define CH_MAXMOV 96
+#define CH_MAXPLY 14 // plies maximos de la busqueda (incluye la busqueda de capturas)
 #define CH_MATE 30000
 #define CH_INF 32000
 #define CH_KI(s) ((s) == 1 ? 0 : 1)
@@ -9484,7 +10133,7 @@ void tDisplay_Primos(unsigned long mElapsed)
 #define CH_TT_BITS 10 // tabla de transposicion: 2^10 entradas x 8 bytes = 8 KB (pon 11 para 16 KB, 12 para 32 KB)
 #endif
 #ifndef CH_TT_RESERVA
-#define CH_TT_RESERVA 60000 // bytes de heap que deben quedar libres tras reservar la tabla (si no cabe, juega sin tabla)
+#define CH_TT_RESERVA 25000 // bytes de heap que deben quedar libres tras reservar la tabla (si no cabe, juega sin tabla)
 #endif
 #ifndef CH_CONTEMPT
 #define CH_CONTEMPT 12 // centipeones: prefieren jugar a ganar antes que tablas si estan igualadas
@@ -10241,7 +10890,7 @@ static void chTTInit()
     return;
   chTTtry = true;
   size_t sz = sizeof(ChTT) * ((size_t)1 << CH_TT_BITS);
-  if ((size_t)ESP.getMaxAllocHeap() >= sz + CH_TT_RESERVA)
+  if ((size_t)ESP.getMaxAllocHeap() >= sz && (size_t)ESP.getFreeHeap() >= sz + CH_TT_RESERVA)
   {
     chTT = (ChTT *)malloc(sz);
     if (chTT)
@@ -10257,6 +10906,7 @@ static bool chMemAlloc()
 {
   if (chMem)
     return true;
+  liberaPantallasMem();
   chMem = (ChMem *)calloc(1, sizeof(ChMem));
   chZok = false; // se recalculan las tablas (semilla fija: mismas claves siempre)
   return chMem != NULL;
@@ -10689,11 +11339,12 @@ static bool chElegir(ChGame &g, ChMove &out, int profMax, uint32_t ms, const uin
       if (cur[i] > best - margen)
         cand[nc++] = i;
     out = root[cand[esp_random() % nc]];
+    Serial.printf("M8AX - Aj Prof=%d Nodos=%u T=%lu ms\n", d, (unsigned)chNodes, (unsigned long)(millis() - t0));
     for (int i = 0; i < n; i++)
       rs[i] = cur[i];
     if (best >= CH_MATE - 50 || best <= -CH_MATE + 50)
       break;
-    if ((uint32_t)(millis() - t0) * 5 > ms * 2) // ya gastado el 40 %: otra vuelta mas no cabe
+    if ((uint32_t)(millis() - t0) * 2 > ms) // ya gastado el 50 %: otra vuelta mas no cabe
       break;
   }
   return true;
@@ -10810,7 +11461,7 @@ static bool chMaterialInsuf(const ChGame &g)
 #define CH_SQ 14          // lado de la casilla
 #define CH_SLICE_MS 5000  // tandas de 5 s como el Pong, el táctil se atiende dentro
 #define CH_PROF 10        // profundidad máxima de búsqueda (manda el tiempo)
-#define CH_TIEMPO_MS 1500 // tiempo máximo que piensa cada CPU por jugada
+#define CH_TIEMPO_MS 2000 // tiempo máximo que piensa cada CPU por jugada
 #define CH_PAUSA_MS 650   // pausa entre jugadas para que dé tiempo a verlas
 #define CH_FIN_MS 7000    // cuánto se queda el tablero final antes de empezar otra
 
@@ -11162,6 +11813,7 @@ void esp32_2432S028R_AjedrezScreen(unsigned long mElapsed)
     chPintaTodo();
   printPoolData(); // barra de abajo, solo se repinta cuando toca
   hasChangedScreen = false;
+  tft.fillCircle(160, 7, 2, chTT ? TFT_GREEN : TFT_RED);
 
   char horaStr[9] = "";
   char lastHora[9] = "";
@@ -11625,6 +12277,7 @@ void esp32_2432S028R_SnakeScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!snkM)
   {
+    liberaPantallasMem();
     snkM = (SnkMem *)malloc(sizeof(SnkMem));
     if (!snkM)
     {
@@ -12362,6 +13015,7 @@ void esp32_2432S028R_GalaxianScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!galM)
   {
+    liberaPantallasMem();
     galM = (GalMem *)malloc(sizeof(GalMem));
     if (!galM)
     {
@@ -12707,6 +13361,7 @@ void esp32_2432S028R_BannerScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!banM)
   {
+    liberaPantallasMem();
     banM = (BanMem *)malloc(sizeof(BanMem));
     if (!banM)
     {
@@ -13518,6 +14173,7 @@ void esp32_2432S028R_GalaxiasScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!nbd)
   {
+    liberaPantallasMem();
     nbd = (NbdMem *)malloc(sizeof(NbdMem));
     if (!nbd)
     {
@@ -14266,6 +14922,7 @@ void esp32_2432S028R_DoomScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!dmM)
   {
+    liberaPantallasMem();
     dmM = (DmMem *)malloc(sizeof(DmMem));
     if (!dmM)
     {
@@ -14549,6 +15206,7 @@ struct AstMem
   char tIzq[16], tCen[12], tDer[12];
 };
 static AstMem *astM = NULL;
+static uint32_t astRecord = 0;
 
 struct AstCtx
 {
@@ -14852,7 +15510,6 @@ static void astInit()
 {
   AstMem &m = *astM;
   memset(m.fb, 0, sizeof(m.fb));
-  m.mejor = 0;
   m.planCada = 4;
   m.frame = 0;
   m.ledOff = 0;
@@ -14875,8 +15532,8 @@ static void astRomper(int i, uint32_t now)
   AstRoca r = m.ro[i];
   m.ro[i].tam = 0;
   m.puntos += AST_PTS[r.tam];
-  if (m.puntos > m.mejor)
-    m.mejor = m.puntos;
+  if (m.puntos > astRecord)
+    astRecord = m.puntos;
   astChispas(r.x, r.y, 6 + r.tam * 6, 1.0f + r.tam * 0.5f, 0);
   astChispas(r.x, r.y, 3 + r.tam * 2, 1.6f, 1);
   if (r.tam == 3)
@@ -15489,6 +16146,7 @@ void esp32_2432S028R_AsteroidesScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!astM)
   {
+    liberaPantallasMem();
     astM = (AstMem *)malloc(sizeof(AstMem));
     if (!astM)
     {
@@ -15975,6 +16633,7 @@ void esp32_2432S028R_AtractoresScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!atrM)
   {
+    liberaPantallasMem();
     atrM = (AtrMem *)malloc(sizeof(AtrMem));
     if (!atrM)
     {
@@ -16845,6 +17504,7 @@ void esp32_2432S028R_DemoScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!demM)
   {
+    liberaPantallasMem();
     demM = (DemMem *)malloc(sizeof(DemMem));
     if (!demM)
     {
@@ -18209,6 +18869,7 @@ void esp32_2432S028R_FlappyHashScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!fhM)
   {
+    liberaPantallasMem();
     fhM = (FhMem *)malloc(sizeof(FhMem));
     if (!fhM)
     {
@@ -19297,6 +19958,7 @@ void esp32_2432S028R_Fractal3DScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!f3M)
   {
+    liberaPantallasMem();
     f3M = (F3Mem *)malloc(sizeof(F3Mem));
     if (!f3M)
     {
@@ -20739,7 +21401,7 @@ void esp32_2432S028R_AstroScreen(unsigned long mElapsed)
  *  esquina superior derecha alterna pantalla y los laterales pasan a la siguiente o a la
  *  anterior.
  *
- *  Memoria: todo es estatico (unos 1,8 KB), no pide nada con malloc ni crea sprites.
+ *  Memoria: la lista de movimientos ( 1,4 KB ) se pide con malloc al entrar y se libera al salir; el resto es estatico.
  *
  *  Ajustes: HN_MIN_DISCOS y HN_MAX_DISCOS (no pasar de 32, la lista de movimientos esta
  *  hecha para eso), HN_PAUSA_MS (lo que se queda el RESUELTO) y HN_SLICE_MS (cada tanda).
@@ -20769,7 +21431,7 @@ struct HanoiState
   unsigned long hasta;
   uint8_t ancho[HN_MAX_DISCOS];
   uint16_t col[HN_MAX_DISCOS];
-  uint8_t lista[HN_MAX_MOVS];
+  uint8_t *lista; // se reserva al entrar en la pantalla y se libera al salir
 };
 static HanoiState hn = {false};
 
@@ -21041,12 +21703,20 @@ void esp32_2432S028R_HanoiScreen(unsigned long mElapsed)
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
 
   bool redraw = hasChangedScreen;
-  if (!hn.init)
+  if (!hn.lista)
   {
-    hn.init = true;
+    liberaPantallasMem();
+    hn.lista = (uint8_t *)malloc(HN_MAX_MOVS);
+    if (!hn.lista)
+    {
+      Serial.println("M8AX - Hanoi: No Hay RAM Libre");
+      delay(1000);
+      return;
+    }
     hnNueva(HN_ALEATORIO);
     redraw = true;
   }
+  const int hnMiPantalla = currentDisplayDriver->current_cyclic_screen;
 
   if (redraw)
     hnCampo();
@@ -21155,6 +21825,12 @@ void esp32_2432S028R_HanoiScreen(unsigned long mElapsed)
   tft.setTextPadding(0);
   tft.setTextDatum(TL_DATUM);
 
+  if (currentDisplayDriver->current_cyclic_screen != hnMiPantalla)
+  {
+    free(hn.lista);
+    hn.lista = NULL;
+  }
+
   cuentita++;
   if (cuentita == 15)
   {
@@ -21181,7 +21857,7 @@ void esp32_2432S028R_HanoiScreen(unsigned long mElapsed)
  *   y techo ). Montañas y estalactitas con scroll y estrellas en tres capas. Al final de cada fase sale el
  *   BIG CORE: solo se le hace daño cuando abre el nucleo ( parpadea rojo y amarillo ). Cada fase cambia los
  *   colores del terreno y es un poco mas dificil. Si te matan pierdes todos los power-ups, igual que en el
- *   original. Tiene 3 vidas; al perder la ultima sale GAME OVER y empieza otra partida.
+ *   original. Tiene 10 vidas; al perder la ultima sale GAME OVER y empieza otra partida.
  *
  *   Arriba a la izquierda la hora y arriba a la derecha el hashrate, como en las demas. Abajo van los puntos,
  *   la fase, las vidas, el record y la barra de power-ups.
@@ -22209,6 +22885,7 @@ static void nemActualiza(unsigned long now)
     {
       m.cad = 7;
       nemDispara((int)m.sx, (int)m.sy);
+      nemLed(true, false, false, 45, 0); // destello rojo al disparar
       for (int i = 0; i < m.opciones; i++)
       {
         int ox, oy;
@@ -22741,6 +23418,7 @@ void esp32_2432S028R_NemesisScreen(unsigned long mElapsed)
   bool redraw = hasChangedScreen;
   if (!nemM)
   {
+    liberaPantallasMem();
     nemM = (NemMem *)malloc(sizeof(NemMem));
     if (!nemM)
     {
@@ -22818,7 +23496,7 @@ void esp32_2432S028R_NemesisScreen(unsigned long mElapsed)
     {
       nemFrame(now);
       siguiente += NEM_FRAME_MS; // paso fijo: si un fotograma tarda, el siguiente no espera 30 ms mas
-      if (millis() > siguiente + NEM_FRAME_MS)
+      if (m8axPlazoVencido(millis(), siguiente + NEM_FRAME_MS))
         siguiente = millis(); // si va muy atrasado no acumula
     }
 
@@ -24712,7 +25390,7 @@ struct NtaEstado
   char txt[NTA_MAX + 1];
 };
 static NtaEstado nta;
-static uint16_t ntaIni[NTA_MAX + 2]; // donde empieza cada línea visual
+static uint16_t *ntaIni = NULL; // donde empieza cada línea visual ( se reserva al entrar y se libera al salir )
 static int ntaN = 1;
 static unsigned long ntaBorraT = 0;
 static unsigned long ntaCurT = 0;
@@ -25169,6 +25847,19 @@ void esp32_2432S028R_NotasScreen(unsigned long mElapsed)
     ntaCarga();
     redraw = true;
   }
+  if (!ntaIni)
+  {
+    liberaPantallasMem();
+    ntaIni = (uint16_t *)malloc((NTA_MAX + 2) * sizeof(uint16_t));
+    if (!ntaIni)
+    {
+      Serial.println("M8AX - Notas: No Hay RAM Libre");
+      delay(1000);
+      return;
+    }
+    ntaLineas();
+    redraw = true;
+  }
   hasChangedScreen = false;
   const int miPantalla = currentDisplayDriver->current_cyclic_screen;
   if (redraw)
@@ -25335,6 +26026,12 @@ void esp32_2432S028R_NotasScreen(unsigned long mElapsed)
   previousTouchMillis = millis(); // que DoLedStuff no se coma un toque justo entre tandas
   (void)miPantalla;
 
+  if (currentDisplayDriver->current_cyclic_screen != miPantalla)
+  {
+    free(ntaIni);
+    ntaIni = NULL;
+  }
+
   cuentita++;
   if (cuentita == 15)
   {
@@ -25357,7 +26054,7 @@ void esp32_2432S028R_NotasScreen(unsigned long mElapsed)
  *     - Cada BLOQUE VÁLIDO nuevo lanza una tanda de 12 cohetes ( con corazones ).
  *     - Si no pasa nada, sale un cohete suelto cada 1-3 segundos.
  *
- *   Memoria: no usa heap. Solo ~2 KB de RAM estática ( las partículas ), nada de sprites.
+ *   Memoria: las partículas y cohetes ( ~2 KB ) se piden con malloc al entrar y se liberan al salir. Nada de sprites.
  *
  *   Para activarla:
  *     1) Pegar este bloque justo antes del array esp32_2432S028RCyclicScreens[].
@@ -25398,9 +26095,8 @@ struct M45Cohete
   bool activo;
 };
 
-static M45Part m45P[M45_MAX_PART];
-static M45Cohete m45C[M45_MAX_COH];
-static bool m45Init = false;
+static M45Part *m45P = NULL; // se reservan al entrar en la pantalla y se liberan al salir
+static M45Cohete *m45C = NULL;
 
 static const uint16_t M45_PAL[] = {TFT_RED, TFT_GREEN, TFT_YELLOW, TFT_CYAN, TFT_MAGENTA, TFT_ORANGE, TFT_WHITE, TFT_GOLD, TFT_SKYBLUE, TFT_PINK};
 #define M45_NPAL ((int)(sizeof(M45_PAL) / sizeof(M45_PAL[0])))
@@ -25590,17 +26286,30 @@ void esp32_2432S028R_HalvingScreen(unsigned long mElapsed)
   static unsigned long proxAmbiente = 0;
 
   bool redraw = hasChangedScreen;
-  if (!m45Init)
+  if (!m45P)
   {
-    m45Init = true;
+    liberaPantallasMem();
+    m45P = (M45Part *)calloc(M45_MAX_PART, sizeof(M45Part));
+    m45C = (M45Cohete *)calloc(M45_MAX_COH, sizeof(M45Cohete));
+    if (!m45P || !m45C)
+    {
+      free(m45P);
+      free(m45C);
+      m45P = NULL;
+      m45C = NULL;
+      Serial.println("M8AX - Halving: No Hay RAM Libre");
+      delay(1000);
+      return;
+    }
     redraw = true;
   }
+  const int m45MiPantalla = currentDisplayDriver->current_cyclic_screen;
 
   if (redraw)
   {
     tft.fillRect(0, 0, 320, 170, TFT_BLACK);
-    memset(m45P, 0, sizeof(m45P));
-    memset(m45C, 0, sizeof(m45C));
+    memset(m45P, 0, M45_MAX_PART * sizeof(M45Part));
+    memset(m45C, 0, M45_MAX_COH * sizeof(M45Cohete));
     ult1[0] = ult2[0] = ult3[0] = ult4[0] = 1;
     ult1[1] = ult2[1] = ult3[1] = ult4[1] = 0;
     barAnt = -1;
@@ -25814,12 +26523,149 @@ void esp32_2432S028R_HalvingScreen(unsigned long mElapsed)
   tft.setTextPadding(0);
   tft.setTextDatum(TL_DATUM);
 
+  if (currentDisplayDriver->current_cyclic_screen != m45MiPantalla)
+  {
+    free(m45P);
+    free(m45C);
+    m45P = NULL;
+    m45C = NULL;
+  }
+
   cuentita++;
   if (cuentita == 15)
   {
-    ajustarZonaHoraria(), obtenerLocYTemp();
+    ajustarZonaHoraria();
+    liberaPantallasMem();
+    obtenerLocYTemp();
     obtenerVariacionesBTC(variacion1dia, variacion1semana);
   }
+}
+
+static void liberaPantallasMem()
+{
+  if (nbd)
+  {
+    free(nbd);
+    nbd = NULL;
+  }
+  if (nemM)
+  {
+    free(nemM);
+    nemM = NULL;
+  }
+  if (galM)
+  {
+    free(galM);
+    galM = NULL;
+  }
+  if (astM)
+  {
+    free(astM);
+    astM = NULL;
+  }
+  if (atrM)
+  {
+    free(atrM);
+    atrM = NULL;
+  }
+  if (demM)
+  {
+    free(demM);
+    demM = NULL;
+  }
+  if (f3M)
+  {
+    free(f3M);
+    f3M = NULL;
+  }
+  if (snkM)
+  {
+    free(snkM);
+    snkM = NULL;
+  }
+  if (banM)
+  {
+    free(banM);
+    banM = NULL;
+  }
+  if (dmM)
+  {
+    free(dmM);
+    dmM = NULL;
+  }
+  if (fhM)
+  {
+    free(fhM);
+    fhM = NULL;
+  }
+  if (lifeBuf)
+  {
+    free(lifeBuf);
+    lifeBuf = NULL;
+    lf.age = lf.shown = lf.nx = NULL;
+  }
+  if (hn.lista)
+  {
+    free(hn.lista);
+    hn.lista = NULL;
+  }
+  if (m45P || m45C)
+  {
+    free(m45P);
+    free(m45C);
+    m45P = NULL;
+    m45C = NULL;
+  }
+  if (ntaIni)
+  {
+    free(ntaIni);
+    ntaIni = NULL;
+  }
+  if (chMem)
+    chMemLibera();
+}
+
+// ---- Envío de Telegram en pantallas pesadas ----
+// Pantallas ligeras entre las que se elige al aparcar para enviar el Telegram
+static const int TG_PANTALLAS_LIGERAS[] = {44, 43, 9, 5, 12, 36}; // Gracias, QR Bitcoin, Reloj Rico/No Rico, Astronomía, Calendario, Acuario
+#define TG_NUM_LIGERAS ((int)(sizeof(TG_PANTALLAS_LIGERAS) / sizeof(TG_PANTALLAS_LIGERAS[0])))
+static int tgPantallaLigera = 44;   // la elegida en cada envío
+#define TG_ESPERA_VUELTA_MS 10000UL // espera tras enviar, antes de volver a la pesada
+static bool tgEsperandoVuelta = false;
+static unsigned long tgVueltaMs = 0;
+#define TG_ESPERA_LIGERA_MS 15000UL     // espera en la pantalla ligera antes de enviar
+static int tgPantallaVuelta = -1;       // pantalla a la que volver tras enviar (-1 = ninguna)
+static unsigned long tgDesdeLigera = 0; // cuándo se puso la pantalla ligera
+
+extern CyclicScreenFunction esp32_2432S028RCyclicScreens[];
+
+// true si la pantalla p es una de las 8 pantallas pesadas
+static bool esPesada(CyclicScreenFunction p)
+{
+  return p == esp32_2432S028R_AjedrezScreen || p == esp32_2432S028R_NemesisScreen ||
+         p == esp32_2432S028R_AsteroidesScreen || p == esp32_2432S028R_AtractoresScreen ||
+         p == esp32_2432S028R_GalaxiasScreen ||
+         p == esp32_2432S028R_MinerScreen || p == esp32_2432S028R_BTCprice ||
+         p == esp32_2432S028R_ClockScreen;
+}
+
+// true si la pantalla actual es pesada
+static bool pantallaPesadaActiva()
+{
+  return esPesada(esp32_2432S028RCyclicScreens[currentDisplayDriver->current_cyclic_screen]);
+}
+
+// true si la SIGUIENTE pantalla del ciclo es pesada
+static bool siguientePesada()
+{
+  int sig = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+  return esPesada(esp32_2432S028RCyclicScreens[sig]);
+}
+
+// true si las pantallas cambian solas
+static bool tgAutoActivo()
+{
+  return false;
 }
 
 void analiCadaSegundo(unsigned long frame)
@@ -26004,9 +26850,56 @@ void analiCadaSegundo(unsigned long frame)
     }
   }
 
+  migaPantalla = (uint8_t)currentDisplayDriver->current_cyclic_screen;
+
   // Si ya ha pasado el tiempo de arranque mínimo (por ejemplo, 10 minutos) y han pasado 2 horas desde el último mensaje de Telegram
 
-  if (startTime > 0 && epochTime - startTime >= minStartupTime && epochTime - lastTelegramEpochTime >= interval)
+  bool tocaEnviar = startTime > 0 && epochTime - startTime >= minStartupTime && epochTime - lastTelegramEpochTime >= interval;
+
+  // Que hay que hacer en este ciclo: Telegram si el bot esta configurado y/o grabar en la SD si hay tarjeta puesta.
+  // La tarjeta se comprueba una sola vez por ciclo, sin montarla. Si no hay ninguna de las dos cosas no se hace nada.
+  static long tgCicloSd = -1;
+  static bool tgSdPuesta = false;
+  const bool tgBotOk = (BOT_TOKEN != "NO CONFIGURADO" && CHAT_ID != "NO CONFIGURADO");
+  if (tocaEnviar && tgCicloSd != (long)lastTelegramEpochTime)
+  {
+    tgCicloSd = (long)lastTelegramEpochTime;
+    tgSdPuesta = sdPresencia();
+  }
+  if (tocaEnviar && !tgBotOk && !tgSdPuesta)
+  {
+    tocaEnviar = false;                // ni Telegram ni SD: no hay nada que enviar ni que grabar
+    lastTelegramEpochTime = epochTime; // se vuelve a comprobar en el proximo ciclo
+    if (!pantallaPesadaActiva())       // la RAM se libera igual en cada ciclo ( evita fragmentacion ); en una pesada no, porque la esta usando
+      liberaPantallasMem();
+    Serial.println("M8AX - Sin Telegram Ni SD: No Hay Nada Que Enviar Ni Grabar");
+  }
+  if (tocaEnviar)
+  {
+    int pantallaAhora = currentDisplayDriver->current_cyclic_screen;
+    if (tgPantallaVuelta >= 0 && pantallaAhora != tgPantallaLigera)
+      tgPantallaVuelta = -1; // el usuario cambió de pantalla mientras se esperaba: se cancela la vuelta
+    if (tgPantallaVuelta >= 0)
+    {
+      if (millis() - tgDesdeLigera < TG_ESPERA_LIGERA_MS)
+        tocaEnviar = false; // todavía no han pasado los 15 s en la pantalla ligera
+    }
+    else if (pantallaPesadaActiva())
+    {
+      tocaEnviar = false; // pantalla pesada: no se envía ahora
+      if (!tgAutoActivo())
+      {
+        tgPantallaVuelta = pantallaAhora; // se aparca en la ligera y se vuelve después
+        tgDesdeLigera = millis();
+        tgPantallaLigera = TG_PANTALLAS_LIGERAS[esp_random() % TG_NUM_LIGERAS];
+        currentDisplayDriver->current_cyclic_screen = tgPantallaLigera;
+        liberaPantallasMem(); // la gorda ya se dejo: se libera YA, antes de que dibuje la ligera
+        hasChangedScreen = true;
+        Serial.printf("M8AX - Pantalla Pesada: Voy A La Pantalla Ligera %d Para Enviar\n", tgPantallaLigera);
+      }
+    }
+  }
+  if (tocaEnviar)
   {
     // Ajustar la zona horaria si es necesario
     if ((mes == 3 || mes == 4 || mes == 9 || mes == 10 || mes == 11) && horita >= 0 && horita <= 5)
@@ -26019,65 +26912,17 @@ void analiCadaSegundo(unsigned long frame)
     // Verificar si los datos de Telegram están configurados
     static int fallosSeguidos = 0;
     // libera la RAM de la pantalla actual antes de la conexión segura
-
-    if (nbd)
-    {
-      free(nbd);
-      nbd = NULL;
-    }
-    if (nemM)
-    {
-      free(nemM);
-      nemM = NULL;
-    }
-    if (galM)
-    {
-      free(galM);
-      galM = NULL;
-    }
-    if (astM)
-    {
-      free(astM);
-      astM = NULL;
-    }
-    if (atrM)
-    {
-      free(atrM);
-      atrM = NULL;
-    }
-    if (demM)
-    {
-      free(demM);
-      demM = NULL;
-    }
-    if (f3M)
-    {
-      free(f3M);
-      f3M = NULL;
-    }
-    if (snkM)
-    {
-      free(snkM);
-      snkM = NULL;
-    }
-    if (banM)
-    {
-      free(banM);
-      banM = NULL;
-    }
-    if (dmM)
-    {
-      free(dmM);
-      dmM = NULL;
-    }
-    if (fhM)
-    {
-      free(fhM);
-      fhM = NULL;
-    }
-    if (chMem)
-      chMemLibera();
+    liberaPantallasMem();
+    migaEnvio = 1;
     bool enviado = recopilaTelegram(); // Monta el mensaje, lo envía a Telegram si hay bot y lo guarda en la SD
+    migaEnvio = 0;
+
+    if (tgPantallaVuelta >= 0)
+    {
+      tgEsperandoVuelta = true; // la vuelta se hace más abajo, pasados 10 s
+      tgVueltaMs = millis();
+      Serial.println("M8AX - Telegram Hecho: Espero 10 s Antes De Volver");
+    }
     if (enviado)
     {
       fallosSeguidos = 0;
@@ -26096,7 +26941,25 @@ void analiCadaSegundo(unsigned long frame)
     }
   }
 
-  if (sdColaN && !sdSinTarjeta && millis() - sdColaUltimo >= 60000UL) // tarjeta puesta: cada minuto. Ranura vacía: se prueba una vez en cada ciclo de Telegram
+  if (tgEsperandoVuelta)
+  {
+    if (currentDisplayDriver->current_cyclic_screen != tgPantallaLigera)
+    {
+      // el usuario cambió de pantalla durante la espera: se cancela la vuelta
+      tgEsperandoVuelta = false;
+      tgPantallaVuelta = -1;
+    }
+    else if (millis() - tgVueltaMs >= TG_ESPERA_VUELTA_MS)
+    {
+      currentDisplayDriver->current_cyclic_screen = tgPantallaVuelta;
+      hasChangedScreen = true;
+      tgEsperandoVuelta = false;
+      tgPantallaVuelta = -1;
+      Serial.println("M8AX - Vuelvo A La Pantalla Anterior");
+    }
+  }
+
+  if (sdColaN && !sdSinTarjeta && !pantallaPesadaActiva() && millis() - sdColaUltimo >= 60000UL) // tarjeta puesta: cada minuto. Ranura vacía: se prueba una vez en cada ciclo de Telegram
   {
     sdColaUltimo = millis();
     sdVuelcaCola();
@@ -26113,6 +26976,8 @@ void esp32_2432S028R_AnimateCurrentScreen(unsigned long frame)
     hasChangedScreen = true;   // repinta todo
   }
   webAtender();
+  m46Vigila();
+  migaPantalla = (uint8_t)currentDisplayDriver->current_cyclic_screen;
   uncontadormas++;
   if (uncontadormas % 5 == 0)
   {
@@ -26203,7 +27068,7 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
   }
 }
 
-CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_HalvingScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4};
+CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_HalvingScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4, esp32_2432S028R_MensajeScreen};
 
 DisplayDriver esp32_2432S028RDriver = {
     esp32_2432S028R_Init,

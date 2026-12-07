@@ -47,7 +47,7 @@
  *
  *                              PARA MÁS INFORMACIÓN LEER PDF
  *
- *                     Tmp. De Programación 30H - 13135 Líneas De Código
+ *                     Tmp. De Programación 32H - 13190 Líneas De Código
  *                     -------------------------------------------------
  *
  ********************************************************************************************/
@@ -1430,17 +1430,14 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
   String longitud = "";
 
   // Obtener la ciudad, latitud y longitud usando la API de geolocalización
-
   HTTPClient http;
-  String urlGeo = "http://ip-api.com/json/" + ip + "?fields=city,lat,lon"; // Obtener ciudad, latitud y longitud
+  String urlGeo = "http://ip-api.com/json/" + ip + "?fields=city,lat,lon";
   http.begin(urlGeo);
 
   int httpCode = http.GET();
   if (httpCode == HTTP_CODE_OK)
   {
     String payload = http.getString();
-
-    // Parsear el JSON para obtener la ciudad y coordenadas
     DynamicJsonDocument doc(1024);
     DeserializationError error = deserializeJson(doc, payload);
     payload = "";
@@ -1451,8 +1448,8 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
       http.end();
       return std::make_pair(ciudad, temperatura); // Devolver vacías en caso de error
     }
-    ciudad = doc["city"].as<String>();           // Ciudad obtenida
-    latitud = String(doc["lat"].as<float>(), 6); // Convertir a string con 6 decimales
+    ciudad = doc["city"].as<String>();
+    latitud = String(doc["lat"].as<float>(), 6);
     longitud = String(doc["lon"].as<float>(), 6);
   }
   else
@@ -1464,28 +1461,55 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
 
   http.end();
 
-  // Obtener la temperatura usando wttr.in con latitud y longitud
+  // Obtener la temperatura con Open-Meteo usando latitud y longitud
   if (latitud != "" && longitud != "")
   {
-    // Usamos WiFiClientSecure para HTTPS
-    WiFiClientSecure client;
-    client.setInsecure(); // Permitir conexiones HTTPS sin verificar certificado
-
-    String urlTemp = "https://wttr.in/" + latitud + "," + longitud + "?format=%t"; // Solicitar temperatura con coordenadas
-    http.begin(client, urlTemp);                                                   // Iniciar la solicitud HTTPS
-    httpCode = http.GET();
-    urlTemp = "";
-    urlTemp.reserve(0);
-
-    if (httpCode == HTTP_CODE_OK)
+    bool obtenido = false;
+    // Primero HTTP; si falla, HTTPS
+    for (uint8_t intento = 0; intento < 2 && !obtenido; intento++)
     {
-      temperatura = http.getString(); // Obtener la temperatura
+      bool seguro = (intento == 1);
+      String urlTemp = String(seguro ? "https" : "http") + "://api.open-meteo.com/v1/forecast?latitude=" + latitud + "&longitude=" + longitud + "&current=temperature_2m";
+      HTTPClient h2;
+      WiFiClientSecure clientS;
+      h2.setTimeout(8000);
+      if (seguro)
+      {
+        clientS.setInsecure();
+        h2.begin(clientS, urlTemp);
+      }
+      else
+      {
+        h2.begin(urlTemp);
+      }
+      int code = h2.GET();
+      if (code == HTTP_CODE_OK)
+      {
+        String cuerpo = h2.getString();
+        StaticJsonDocument<64> filtro;
+        filtro["current"]["temperature_2m"] = true;
+        DynamicJsonDocument d(256);
+        DeserializationError e = deserializeJson(d, cuerpo, DeserializationOption::Filter(filtro));
+        cuerpo = "";
+        if (!e && !d["current"]["temperature_2m"].isNull())
+        {
+          int t = (int)lroundf(d["current"]["temperature_2m"].as<float>());
+          char buf[16];
+          snprintf(buf, sizeof(buf), "%+d°C", t);
+          temperatura = String(buf); // mismo formato que wttr: +3°C
+          obtenido = true;
+        }
+        else
+        {
+          Serial.println("M8AX - Error Al Parsear Temperatura");
+        }
+      }
+      else
+      {
+        Serial.printf("M8AX - Error Al Obtener Temperatura %s - HTTP %d\n", seguro ? "HTTPS" : "HTTP", code);
+      }
+      h2.end();
     }
-    else
-    {
-      Serial.println("M8AX - Error Al Obtener Temperatura");
-    }
-    http.end();
   }
   else
   {
@@ -1827,32 +1851,43 @@ void nevar()
 {
   tft.fillScreen(TFT_BLACK); // Fondo negro (puedes cambiarlo)
 
-  const int NUM_COPOS = 100;             // Número de copos de nieve en pantalla
-  static int x[NUM_COPOS], y[NUM_COPOS]; // Coordenadas de los copos
-
-  // Inicializa copos en posiciones aleatorias
-  for (int i = 0; i < NUM_COPOS; i++)
+  const int NUM_COPOS = 100; // Número de copos de nieve en pantalla
+  // x e y juntos en un bloque que solo existe mientras dura la nieve
+  uint16_t *buf = (uint16_t *)malloc(NUM_COPOS * 2 * sizeof(uint16_t));
+  if (buf)
   {
-    x[i] = (esp_random() % 320); // Genera un número entre 0 y 319
-    y[i] = (esp_random() % 170); // Genera un número entre 0 y 169
-  }
+    uint16_t *x = buf;             // Coordenadas X de los copos
+    uint16_t *y = buf + NUM_COPOS; // Coordenadas Y de los copos
 
-  unsigned long inicioNieve = millis();
-
-  while (millis() - inicioNieve < 5000)
-  {
+    // Inicializa copos en posiciones aleatorias
     for (int i = 0; i < NUM_COPOS; i++)
     {
-      tft.drawPixel(x[i], y[i], TFT_BLACK);
-      y[i] += (esp_random() % 4) + 1;
-      if (y[i] > 170)
-      {
-        y[i] = 0;
-        x[i] = esp_random() % 320;
-      }
-      tft.drawPixel(x[i], y[i], TFT_WHITE);
+      x[i] = (esp_random() % 320); // Genera un número entre 0 y 319
+      y[i] = (esp_random() % 170); // Genera un número entre 0 y 169
     }
-    delay(35);
+
+    unsigned long inicioNieve = millis();
+
+    while (millis() - inicioNieve < 5000)
+    {
+      for (int i = 0; i < NUM_COPOS; i++)
+      {
+        tft.drawPixel(x[i], y[i], TFT_BLACK);
+        y[i] += (esp_random() % 4) + 1;
+        if (y[i] > 170)
+        {
+          y[i] = 0;
+          x[i] = esp_random() % 320;
+        }
+        tft.drawPixel(x[i], y[i], TFT_WHITE);
+      }
+      delay(35);
+    }
+    free(buf); // devuelve la RAM al acabar
+  }
+  else
+  {
+    delay(5000); // sin memoria: sin nieve, pero dura lo mismo
   }
 
   // Muestra "FELIZ NAVIDAD" al final
@@ -1881,35 +1916,45 @@ void nevar2()
 {
   tft.fillScreen(TFT_BLACK); // Fondo negro (puedes cambiarlo)
 
-  const int NUM_COPOS = 200;             // Número de copos de nieve en pantalla
-  static int x[NUM_COPOS], y[NUM_COPOS]; // Coordenadas de los copos
-
-  // Inicializa copos en posiciones aleatorias
-  for (int i = 0; i < NUM_COPOS; i++)
+  const int NUM_COPOS = 200; // Número de copos de nieve en pantalla
+  uint16_t *buf = (uint16_t *)malloc(NUM_COPOS * 2 * sizeof(uint16_t));
+  if (buf)
   {
-    x[i] = esp_random() % 320;
-    y[i] = esp_random() % 170;
-  }
+    uint16_t *x = buf;
+    uint16_t *y = buf + NUM_COPOS;
 
-  unsigned long inicioNieve = millis();
-
-  while (millis() - inicioNieve < 5000)
-  {
+    // Inicializa copos en posiciones aleatorias
     for (int i = 0; i < NUM_COPOS; i++)
     {
-      tft.drawPixel(x[i], y[i], TFT_BLACK);
-      y[i] += (esp_random() % 5) + 1;
-      if (y[i] > 170)
-      {
-        y[i] = 0;
-        x[i] = esp_random() % 320;
-      }
-      tft.drawPixel(x[i], y[i], TFT_WHITE);
+      x[i] = esp_random() % 320;
+      y[i] = esp_random() % 170;
     }
-    delay(25);
+
+    unsigned long inicioNieve = millis();
+
+    while (millis() - inicioNieve < 5000)
+    {
+      for (int i = 0; i < NUM_COPOS; i++)
+      {
+        tft.drawPixel(x[i], y[i], TFT_BLACK);
+        y[i] += (esp_random() % 5) + 1;
+        if (y[i] > 170)
+        {
+          y[i] = 0;
+          x[i] = esp_random() % 320;
+        }
+        tft.drawPixel(x[i], y[i], TFT_WHITE);
+      }
+      delay(25);
+    }
+    free(buf);
+  }
+  else
+  {
+    delay(5000); // sin memoria: sin nieve, pero dura lo mismo
   }
 
-  // Muestra "FELIZ --- AÑO" al final
+  // Muestra "HAPPY NEW YEAR" al final
   tft.fillScreen(TFT_BLACK);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   tft.setTextColor(colors[colorI], TFT_BLACK);
@@ -1960,34 +2005,44 @@ void nevar3()
 {
   tft.fillScreen(TFT_BLACK); // Fondo negro (puedes cambiarlo)
 
-  const int NUM_COPOS = 500;             // Número de copos de nieve en pantalla
-  static int x[NUM_COPOS], y[NUM_COPOS]; // Coordenadas de los copos
-
-  // Inicializa copos en posiciones aleatorias
-  for (int i = 0; i < NUM_COPOS; i++)
+  const int NUM_COPOS = 500; // Número de copos de nieve en pantalla
+  uint16_t *buf = (uint16_t *)malloc(NUM_COPOS * 2 * sizeof(uint16_t));
+  if (buf)
   {
-    x[i] = esp_random() % 320;
-    y[i] = esp_random() % 170;
-  }
+    uint16_t *x = buf;
+    uint16_t *y = buf + NUM_COPOS;
 
-  unsigned long inicioNieve = millis();
-
-  while (millis() - inicioNieve < 2000)
-  {
+    // Inicializa copos en posiciones aleatorias
     for (int i = 0; i < NUM_COPOS; i++)
     {
-      tft.drawPixel(x[i], y[i], TFT_BLACK);
-      y[i] += (esp_random() % 5) + 1;
-      if (y[i] > 170)
-      {
-        y[i] = 0;
-        x[i] = esp_random() % 320;
-      }
-      colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-      tft.drawPixel(x[i], y[i], colors[colorI]);
+      x[i] = esp_random() % 320;
+      y[i] = esp_random() % 170;
     }
-    int nnumeroAleatorio = esp_random() % 20 + 1;
-    delay(nnumeroAleatorio);
+
+    unsigned long inicioNieve = millis();
+
+    while (millis() - inicioNieve < 2000)
+    {
+      for (int i = 0; i < NUM_COPOS; i++)
+      {
+        tft.drawPixel(x[i], y[i], TFT_BLACK);
+        y[i] += (esp_random() % 5) + 1;
+        if (y[i] > 170)
+        {
+          y[i] = 0;
+          x[i] = esp_random() % 320;
+        }
+        colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
+        tft.drawPixel(x[i], y[i], colors[colorI]);
+      }
+      int nnumeroAleatorio = esp_random() % 20 + 1;
+      delay(nnumeroAleatorio);
+    }
+    free(buf);
+  }
+  else
+  {
+    delay(2000); // sin memoria: sin nieve, pero dura lo mismo
   }
   M8AXTicker();
 }

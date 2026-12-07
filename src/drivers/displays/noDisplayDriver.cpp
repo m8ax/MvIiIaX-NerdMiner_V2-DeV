@@ -44,7 +44,7 @@
  *   XIII                  - **Parpadeo Rápido Corto + Pausa 2s + Parpadeo Rápido Corto Después De Enviar Mensaje A Telegram** → Error En Envío :(
  *   XIV                   - **Parpadeos Largos** → Temperatura Superior A 75°C.
  *   XV                    - **Share Enviado A La Pool** → 5 Ticks Rápidos Del LED.
- *   XVI                   - **Ritmo 'TA TA RI ROO RI ROOOO' ( Cumpleaños Feliz ) → ¡Es El Cumpleaños De M8AX! O De ¡Mi Madre! ( 10 De Marzo, De 8h A 20h O 10 De Noviembre Respectivamente A Las Mismas Horas ). Sale Tras Los Ticks De Minado, Cada 20s.
+ *   XVI                   - **Ritmo 'TA TA RI ROO RI ROOOO' ( Cumpleaños Feliz )** → ¡Es El Cumpleaños De M8AX! O De ¡Mi Madre! ( 10 De Marzo, De 8h A 20h O 10 De Noviembre Respectivamente A Las Mismas Horas ). Sale Tras Los Ticks De Minado, Cada 20s.
  *   XVII                  - NOTA - Si La Temperatura Pasa De 80°C, El Dispositivo Entrará En Deep Sleep 10 Min, Pasados Los 10 Min, Rearrancará.
  *   XVIII                 - Espero Que Os Guste Y Minéis Un Bloque Y Si Es Así ¡Dadme Algo, Coño!
  *   XIX                   - ¡A Minar!
@@ -71,7 +71,7 @@
  *   5 - "Forma De Almacenar Valor Que No Depende De Gobiernos Ni Instituciones." – Barry Silbert, CEO De Digital Currency Group.
  *
  *
- *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2500 Líneas De Código En 11h --- ///\\\
+ *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2550 Líneas De Código En 12h --- ///\\\
  *
  *                                                     .M8AX Corp. - ¡A Minar!
  *
@@ -97,6 +97,7 @@
 #include "wManager.h"
 #include "time.h"
 #include <ctime>
+#include "esp_timer.h"
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <HTTPClient.h>
@@ -232,7 +233,13 @@ float maxkh = 0.00, minkh = 1000.00, porcentaje = 0.00, eficiencia = 0.00, consu
 double parpadeosPorSegundo = 1.0;
 const unsigned long interval = 60 * 2 * 60;
 const unsigned long minStartupTime = interval;
-unsigned long lastTelegramEpochTime = 0, startTime = 0, epochTime, tiempoInicio, tiempoTranscurrido;
+unsigned long lastTelegramEpochTime = 0, startTime = 0, epochTime;
+uint64_t tiempoInicio = 0, tiempoTranscurrido = 0;
+
+static inline uint64_t msDesdeArranque()
+{
+  return (uint64_t)(esp_timer_get_time() / 1000ULL);
+}
 
 mining_data data;
 
@@ -438,6 +445,8 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
   String latitud = "";
   String longitud = "";
   HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
   String urlGeo = "http://ip-api.com/json/" + ip + "?fields=city,lat,lon";
   http.begin(urlGeo);
   int httpCode = http.GET();
@@ -469,22 +478,53 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
   http.end();
   if (latitud != "" && longitud != "")
   {
-    WiFiClientSecure client;
-    client.setInsecure();
-    String urlTemp = "https://wttr.in/" + latitud + "," + longitud + "?format=%t";
-    http.begin(client, urlTemp);
-    httpCode = http.GET();
-    urlTemp.reserve(0);
-    if (httpCode == HTTP_CODE_OK)
+    bool obtenido = false;
+    for (uint8_t intento = 0; intento < 2 && !obtenido; intento++)
     {
-      temperatura = http.getString();
-      Serial.println("M8AX - Obtenida Temperatura");
+      bool seguro = (intento == 1);
+      String urlTemp = String(seguro ? "https" : "http") + "://api.open-meteo.com/v1/forecast?latitude=" + latitud + "&longitude=" + longitud + "&current=temperature_2m";
+      HTTPClient h2;
+      WiFiClientSecure clientS;
+      h2.setConnectTimeout(3000);
+      h2.setTimeout(5000);
+      if (seguro)
+      {
+        clientS.setInsecure();
+        h2.begin(clientS, urlTemp);
+      }
+      else
+      {
+        h2.begin(urlTemp);
+      }
+      int code = h2.GET();
+      if (code == HTTP_CODE_OK)
+      {
+        String cuerpo = h2.getString();
+        StaticJsonDocument<64> filtro;
+        filtro["current"]["temperature_2m"] = true;
+        DynamicJsonDocument d(256);
+        DeserializationError e = deserializeJson(d, cuerpo, DeserializationOption::Filter(filtro));
+        cuerpo = "";
+        if (!e && !d["current"]["temperature_2m"].isNull())
+        {
+          int t = (int)lroundf(d["current"]["temperature_2m"].as<float>());
+          char buf[16];
+          snprintf(buf, sizeof(buf), "%+d°C", t);
+          temperatura = String(buf);
+          obtenido = true;
+          Serial.println("M8AX - Obtenida Temperatura");
+        }
+        else
+        {
+          Serial.println("M8AX - Error Al Parsear Temperatura");
+        }
+      }
+      else
+      {
+        Serial.printf("M8AX - Error Al Obtener Temperatura %s - HTTP %d\n", seguro ? "HTTPS" : "HTTP", code);
+      }
+      h2.end();
     }
-    else
-    {
-      Serial.println("M8AX - Error Al Obtener Temperatura");
-    }
-    http.end();
   }
   else
   {
@@ -745,6 +785,8 @@ float getPrecioBTC()
   const char *apiUrl = "https://api.coinbase.com/v2/prices/BTC-USD/spot";
   HTTPClient http;
   http.useHTTP10(true);
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
   http.begin(apiUrl);
   int httpCode = http.GET();
   float btcPrice = 0.0;
@@ -804,14 +846,22 @@ const char *evaluarRSSI(const String &rssiStr)
 
 String getPublicIP()
 {
-  String publicIP = "";
   HTTPClient http;
+  String publicIP = "";
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
   http.begin("http://api.ipify.org");
-  int httpCode = http.GET();
-  if (httpCode == HTTP_CODE_OK)
+  if (http.GET() == HTTP_CODE_OK)
   {
-    Serial.println("M8AX - Obtenida IP Pública...");
     publicIP = http.getString();
+    publicIP.trim();
+    if (publicIP.length() < 7 || publicIP.length() > 15 || publicIP.indexOf('.') < 0)
+    {
+      Serial.println("M8AX - La Respuesta De La IP Pública No Parece Una IP, Se Descarta...");
+      publicIP = "";
+    }
+    else
+      Serial.println("M8AX - Obtenida IP Pública...");
   }
   else
   {
@@ -1707,7 +1757,7 @@ bool recopilaTelegram()
   dia = timeinfo.tm_mday;
   mes = timeinfo.tm_mon + 1;
   anio = timeinfo.tm_year + 1900;
-  tiempoTranscurrido = millis() - tiempoInicio;
+  tiempoTranscurrido = msDesdeArranque() - tiempoInicio;
   char horaFormateada[9];
   char fechaFormateada[11];
   sprintf(horaFormateada, "%02d:%02d:%02d", horas, minutos, segundos);
@@ -1750,10 +1800,10 @@ bool recopilaTelegram()
   cadenaEnvio += String("Dir.MAC - ") + WiFi.macAddress().c_str() + "\n";
   cadenaEnvio += String("IP Pública - ") + ipPublica + "\n";
   cadenaEnvio += String("IP Local - ") + WiFi.localIP().toString() + "\n";
-  float Tops = ((data.currentHashRate.toFloat() * 1000) * 2560) / 1000000000;
+  float Gops = ((data.currentHashRate.toFloat() * 1000) * 2560) / 1e9;
   char tbuffer[10];
-  dtostrf(Tops, 8, 6, tbuffer);
-  cadenaEnvio += "Modelo Del Chip - " + String(ESP.getChipModel()) + ", " + String(ESP.getCpuFreqMHz()) + " Mhz, " + String(ESP.getChipCores()) + " Núcleos, ( " + String(tbuffer) + " RT.TOPS )\n";
+  dtostrf(Gops, 8, 6, tbuffer);
+  cadenaEnvio += "Modelo Del Chip - " + String(ESP.getChipModel()) + ", " + String(ESP.getCpuFreqMHz()) + " Mhz, " + String(ESP.getChipCores()) + " Núcleos, ( " + String(tbuffer) + " RT.GOPS )\n";
   if (tiempoTranscurrido > 0)
   {
     parpadeosPorSegundo = (double)totalparpadeosled / ((double)tiempoTranscurrido / 1000.0);
@@ -2097,7 +2147,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     costo_mensual = consumo * (24 * 30 / 1000.0f) * 0.15;
     float eficiencia_redondeada = round(eficiencia * 1000) / 1000;
     String numdesemana = convertirARomanos(numSemana(epochLoc));
-    tiempoTranscurrido = millis() - tiempoInicio;
+    tiempoTranscurrido = msDesdeArranque() - tiempoInicio;
     if (cuenta % 1800 == 0)
     {
       Tresultado.first = "";
@@ -2124,10 +2174,10 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     Serial.printf(">>> M8AX - Dir.MAC - %s\n", WiFi.macAddress().c_str());
     Serial.printf(">>> M8AX - IP Pública - %s\n", ipPublica.c_str());
     Serial.printf(">>> M8AX - IP Local - %s\n", WiFi.localIP().toString().c_str());
-    float Tops = ((data.currentHashRate.toFloat() * 1000) * 2560) / 1000000000;
+    float Gops = ((data.currentHashRate.toFloat() * 1000) * 2560) / 1e9;
     char tbuffer[10];
-    dtostrf(Tops, 8, 6, tbuffer);
-    Serial.printf(">>> M8AX - Modelo Del Chip - %s, %d MHz, %d Núcleos, ( %s RT.TOPS )\n", ESP.getChipModel(), ESP.getCpuFreqMHz(), ESP.getChipCores(), tbuffer);
+    dtostrf(Gops, 8, 6, tbuffer);
+    Serial.printf(">>> M8AX - Modelo Del Chip - %s, %d MHz, %d Núcleos, ( %s RT.GOPS )\n", ESP.getChipModel(), ESP.getCpuFreqMHz(), ESP.getChipCores(), tbuffer);
     if (tiempoTranscurrido > 0)
     {
       parpadeosPorSegundo = (double)totalparpadeosled / ((double)tiempoTranscurrido / 1000.0);
@@ -2387,7 +2437,7 @@ void noDisplay_LoadingScreen(void)
 {
   pinMode(m8ax, OUTPUT);
   MostrarComportamientoLED();
-  tiempoInicio = millis();
+  tiempoInicio = msDesdeArranque();
   Serial.println("\n... M8AX - ARRANCANDO - M8AX ...\n\n... M8AX - SALUDO EN MORSE - M8AX ...\n");
   for (int i = 0; i < morseLength; i++)
   {

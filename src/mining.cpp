@@ -14,6 +14,7 @@
 #include "drivers/displays/display.h"
 #include "drivers/storage/storage.h"
 #include <mutex>
+#include <new>
 #include <list>
 #include <map>
 #include "mbedtls/sha256.h"
@@ -173,9 +174,28 @@ std::list<std::shared_ptr<JobRequest>> s_job_request_list_hw;
 std::list<std::shared_ptr<JobResult>> s_job_result_list;
 static volatile uint8_t s_working_current_job_id = 0xFF;
 
-static void JobPush(std::list<std::shared_ptr<JobRequest>> &job_list, uint32_t id, uint32_t nonce_start, uint32_t nonce_count, double difficulty,
+// En este firmware las excepciones de C++ NO funcionan ( un new que falla acaba en abort y reinicio ).
+// Por eso antes de reservar memoria se comprueba que queda un bloque libre suficiente; si no, no se reserva.
+#define MINERO_RAM_MIN 4096
+static bool minerRamOk()
+{
+  const uint32_t mb = ESP.getMaxAllocHeap();
+  if (mb >= MINERO_RAM_MIN)
+    return true;
+  static uint32_t ultimoAviso = 0;
+  if (millis() - ultimoAviso > 5000)
+  {
+    ultimoAviso = millis();
+    Serial.printf("M8AX - [MINERO] RAM Baja ( Max Bloque %u ): No Reservo, Espero...\n", (unsigned)mb);
+  }
+  return false;
+}
+
+static bool JobPush(std::list<std::shared_ptr<JobRequest>> &job_list, uint32_t id, uint32_t nonce_start, uint32_t nonce_count, double difficulty,
                     const uint8_t *sha_buffer, const uint32_t *midstate, const uint32_t *bake)
 {
+  if (!minerRamOk())
+    return false;
   std::shared_ptr<JobRequest> job = std::make_shared<JobRequest>();
   job->id = id;
   job->nonce_start = nonce_start;
@@ -185,6 +205,7 @@ static void JobPush(std::list<std::shared_ptr<JobRequest>> &job_list, uint32_t i
   memcpy(job->midstate, midstate, sizeof(job->midstate));
   memcpy(job->bake, bake, sizeof(job->bake));
   job_list.push_back(job);
+  return true;
 }
 
 struct Submition
@@ -260,341 +281,359 @@ void runStratumWorker(void *name)
 
   while (true)
   {
-
-    if (WiFi.status() != WL_CONNECTED)
+    try
     {
-      // WiFi is disconnected, so reconnect now
-      mMonitor.NerdStatus = NM_Connecting;
-      MiningJobStop(job_pool, s_submition_map);
-      WiFi.reconnect();
-      vTaskDelay(5000 / portTICK_PERIOD_MS);
-      continue;
-    }
 
-    if (!checkPoolConnection())
-    {
-      // If server is not reachable add random delay for connection retries
-      // Generate value between 1 and 60 secs
-      MiningJobStop(job_pool, s_submition_map);
-      vTaskDelay(((1 + rand() % 60) * 1000) / portTICK_PERIOD_MS);
-      continue;
-    }
-
-    if (!isMinerSuscribed)
-    {
-      // Stop miner current jobs
-      mWorker = init_mining_subscribe();
-
-      // STEP 1: Pool server connection (SUBSCRIBE)
-      if (!tx_mining_subscribe(client, mWorker))
+      if (WiFi.status() != WL_CONNECTED)
       {
-        client.stop();
+        // WiFi is disconnected, so reconnect now
+        mMonitor.NerdStatus = NM_Connecting;
         MiningJobStop(job_pool, s_submition_map);
+        WiFi.reconnect();
+        vTaskDelay(5000 / portTICK_PERIOD_MS);
         continue;
       }
 
-      strcpy(mWorker.wName, Settings.BtcWallet);
-      strcpy(mWorker.wPass, Settings.PoolPassword);
-      // STEP 2: Pool authorize work (Block Info)
-      tx_mining_auth(client, mWorker.wName, mWorker.wPass); // Don't verifies authoritzation, TODO
-      // tx_mining_auth2(client, mWorker.wName, mWorker.wPass); //Don't verifies authoritzation, TODO
-
-      // STEP 3: Suggest pool difficulty
-      tx_suggest_difficulty(client, currentPoolDifficulty);
-
-      isMinerSuscribed = true;
-      uint32_t time_now = millis();
-      mLastTXtoPool = time_now;
-      last_job_time = time_now;
-    }
-
-    // Check if pool is down for almost 5minutes and then restart connection with pool (1min=600000ms)
-    if (checkPoolInactivity(KEEPALIVE_TIME_ms, POOLINACTIVITY_TIME_ms))
-    {
-      // Restart connection
-      Serial.println("  M8AX - Detectados Más De 2 Minutos Sin Datos Del Servidor Stratum. Cerrando El Socket Y Reabriendo...");
-      client.stop();
-      isMinerSuscribed = false;
-      MiningJobStop(job_pool, s_submition_map);
-      continue;
-    }
-
-    {
-      uint32_t time_now = millis();
-      if ((uint32_t)(time_now - last_job_time) >= 10 * 60 * 1000) // 10minutes without job
+      if (!checkPoolConnection())
       {
+        // If server is not reachable add random delay for connection retries
+        // Generate value between 1 and 60 secs
+        MiningJobStop(job_pool, s_submition_map);
+        vTaskDelay(((1 + rand() % 60) * 1000) / portTICK_PERIOD_MS);
+        continue;
+      }
+
+      if (!isMinerSuscribed)
+      {
+        // Stop miner current jobs
+        mWorker = init_mining_subscribe();
+
+        // STEP 1: Pool server connection (SUBSCRIBE)
+        if (!tx_mining_subscribe(client, mWorker))
+        {
+          client.stop();
+          MiningJobStop(job_pool, s_submition_map);
+          continue;
+        }
+
+        strcpy(mWorker.wName, Settings.BtcWallet);
+        strcpy(mWorker.wPass, Settings.PoolPassword);
+        // STEP 2: Pool authorize work (Block Info)
+        tx_mining_auth(client, mWorker.wName, mWorker.wPass); // Don't verifies authoritzation, TODO
+        // tx_mining_auth2(client, mWorker.wName, mWorker.wPass); //Don't verifies authoritzation, TODO
+
+        // STEP 3: Suggest pool difficulty
+        tx_suggest_difficulty(client, currentPoolDifficulty);
+
+        isMinerSuscribed = true;
+        uint32_t time_now = millis();
+        mLastTXtoPool = time_now;
+        last_job_time = time_now;
+      }
+
+      // Check if pool is down for almost 5minutes and then restart connection with pool (1min=600000ms)
+      if (checkPoolInactivity(KEEPALIVE_TIME_ms, POOLINACTIVITY_TIME_ms))
+      {
+        // Restart connection
+        Serial.println("  M8AX - Detectados Más De 2 Minutos Sin Datos Del Servidor Stratum. Cerrando El Socket Y Reabriendo...");
         client.stop();
         isMinerSuscribed = false;
         MiningJobStop(job_pool, s_submition_map);
         continue;
       }
-    }
 
-    uint32_t hw_midstate[8];
-    uint32_t diget_mid[8];
-    uint32_t bake[16];
-#if defined(CONFIG_IDF_TARGET_ESP32)
-    uint8_t sha_buffer_swap[128];
-#endif
-
-    // Read pending messages from pool
-    while (client.connected() && client.available())
-    {
-      String line = client.readStringUntil('\n');
-      // Serial.println("  Received message from pool");
-      stratum_method result = parse_mining_method(line);
-      switch (result)
       {
-      case MINING_NOTIFY:
-        if (parse_mining_notify(line, mJob))
+        uint32_t time_now = millis();
+        if ((uint32_t)(time_now - last_job_time) >= 10 * 60 * 1000) // 10minutes without job
         {
-          {
-            std::lock_guard<std::mutex> lock(s_job_mutex);
-            s_job_request_list_sw.clear();
-#ifdef HARDWARE_SHA265
-            s_job_request_list_hw.clear();
-#endif
-          }
-          // Increse templates readed
-          templates++;
-          job_pool++;
-          s_working_current_job_id = job_pool & 0xFF; // Terminate current job in thread
-
-          last_job_time = millis();
-          mLastTXtoPool = last_job_time;
-
-          uint32_t mh = hashes / 1000000;
-          Mhashes += mh;
-          hashes -= mh * 1000000;
-
-          // Prepare data for new jobs
-          mMiner = calculateMiningData(mWorker, mJob);
-
-          memset(mMiner.bytearray_blockheader + 80, 0, 128 - 80);
-          mMiner.bytearray_blockheader[80] = 0x80;
-          mMiner.bytearray_blockheader[126] = 0x02;
-          mMiner.bytearray_blockheader[127] = 0x80;
-
-          nerd_mids(diget_mid, mMiner.bytearray_blockheader);
-          nerd_sha256_bake(diget_mid, mMiner.bytearray_blockheader + 64, bake);
-
-#ifdef HARDWARE_SHA265
-#if defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
-          esp_sha_acquire_hardware();
-          sha_hal_hash_block(SHA2_256, mMiner.bytearray_blockheader, 64 / 4, true);
-          sha_hal_read_digest(SHA2_256, hw_midstate);
-          esp_sha_release_hardware();
-#endif
-#endif
-
-#if defined(CONFIG_IDF_TARGET_ESP32)
-          for (int i = 0; i < 32; ++i)
-            ((uint32_t *)sha_buffer_swap)[i] = __builtin_bswap32(((const uint32_t *)(mMiner.bytearray_blockheader))[i]);
-#endif
-
-#ifdef RANDOM_NONCE
-          nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
-#else
-#ifdef I2C_SLAVE
-          if (!i2c_slave_vector.empty())
-            nonce_pool = 0x10000000;
-          else
-#endif
-            nonce_pool = 0xDA54E700; // nonce 0x00000000 is not possible, start from some random nonce
-#endif
-
-          {
-            std::lock_guard<std::mutex> lock(s_job_mutex);
-            for (int i = 0; i < 4; ++i)
-            {
-#if 1
-              JobPush(s_job_request_list_sw, job_pool, nonce_pool, NONCE_PER_JOB_SW, currentPoolDifficulty, mMiner.bytearray_blockheader, diget_mid, bake);
-#ifdef RANDOM_NONCE
-              nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
-#else
-              nonce_pool += NONCE_PER_JOB_SW;
-#endif
-#endif
-#ifdef HARDWARE_SHA265
-#if defined(CONFIG_IDF_TARGET_ESP32)
-              JobPush(s_job_request_list_hw, job_pool, nonce_pool, NONCE_PER_JOB_HW, currentPoolDifficulty, sha_buffer_swap, hw_midstate, bake);
-#else
-              JobPush(s_job_request_list_hw, job_pool, nonce_pool, NONCE_PER_JOB_HW, currentPoolDifficulty, mMiner.bytearray_blockheader, hw_midstate, bake);
-#endif
-#ifdef RANDOM_NONCE
-              nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
-#else
-              nonce_pool += NONCE_PER_JOB_HW;
-#endif
-#endif
-            }
-          }
-#ifdef I2C_SLAVE
-          // Nonce for nonce_pool starts from 0x10000000
-          // For i2c slave we give nonces from 0x20000000, that is 0x10000000 nonces per slave
-          i2c_feed_slaves(i2c_slave_vector, job_pool & 0xFF, 0x20, currentPoolDifficulty, mMiner.bytearray_blockheader);
-#endif
-        }
-        else
-        {
-          Serial.println("M8AX - Error De Análisis, Es Necesario Reiniciar...");
           client.stop();
           isMinerSuscribed = false;
           MiningJobStop(job_pool, s_submition_map);
-        }
-        break;
-      case MINING_SET_DIFFICULTY:
-        parse_mining_set_difficulty(line, currentPoolDifficulty);
-        break;
-      case STRATUM_SUCCESS:
-      {
-        unsigned long id = parse_extract_id(line);
-        auto itt = s_submition_map.find(id);
-        if (itt != s_submition_map.end())
-        {
-          if (itt->second->diff > best_diff)
-            best_diff = itt->second->diff;
-          if (itt->second->is32bit)
-            shares++;
-          if (itt->second->isValid)
-          {
-            Serial.println("M8AX - !!! FELICIDADES !!! BLOQUE VÁLIDO ENCONTRADO...");
-            valids++;
-          }
-          s_submition_map.erase(itt);
+          continue;
         }
       }
-      break;
-      case STRATUM_PARSE_ERROR:
-      {
-        unsigned long id = parse_extract_id(line);
-        auto itt = s_submition_map.find(id);
-        if (itt != s_submition_map.end())
-        {
-          Serial.printf("M8AX - Rechazo De Envío %d\n", id);
-          s_submition_map.erase(itt);
-        }
-      }
-      break;
-      default:
-        Serial.println("  M8AX - JSON Analizado: Desconocido");
-        break;
-      }
-    }
 
-    std::list<std::shared_ptr<JobResult>> job_result_list;
-#ifdef I2C_SLAVE
-    if (i2c_slave_vector.empty() || job_pool == 0xFFFFFFFF)
-    {
-      vTaskDelay(50 / portTICK_PERIOD_MS); // Small delay
-    }
-    else
-    {
-      uint32_t time_start = millis();
-      i2c_hit_slaves(i2c_slave_vector);
-      vTaskDelay(5 / portTICK_PERIOD_MS);
-      uint32_t nonces_done = 0;
-      std::vector<uint32_t> nonce_vector = i2c_harvest_slaves(i2c_slave_vector, job_pool & 0xFF, nonces_done);
-      hashes += nonces_done;
-      for (size_t n = 0; n < nonce_vector.size(); ++n)
+      uint32_t hw_midstate[8];
+      uint32_t diget_mid[8];
+      uint32_t bake[16];
+#if defined(CONFIG_IDF_TARGET_ESP32)
+      uint8_t sha_buffer_swap[128];
+#endif
+
+      // Read pending messages from pool
+      while (client.connected() && client.available())
       {
-        std::shared_ptr<JobResult> result = std::make_shared<JobResult>();
-        ((uint32_t *)(mMiner.bytearray_blockheader + 64 + 12))[0] = nonce_vector[n];
-        if (nerd_sha256d_baked(diget_mid, mMiner.bytearray_blockheader + 64, bake, result->hash))
+        String line = client.readStringUntil('\n');
+        // Serial.println("  Received message from pool");
+        stratum_method result = parse_mining_method(line);
+        switch (result)
         {
-          result->id = job_pool;
-          result->nonce = nonce_vector[n];
-          result->nonce_count = 0;
-          result->difficulty = diff_from_target(result->hash);
-          job_result_list.push_back(result);
+        case MINING_NOTIFY:
+          if (parse_mining_notify(line, mJob))
+          {
+            {
+              std::lock_guard<std::mutex> lock(s_job_mutex);
+              s_job_request_list_sw.clear();
+#ifdef HARDWARE_SHA265
+              s_job_request_list_hw.clear();
+#endif
+            }
+            // Increse templates readed
+            templates++;
+            job_pool++;
+            s_working_current_job_id = job_pool & 0xFF; // Terminate current job in thread
+
+            last_job_time = millis();
+            mLastTXtoPool = last_job_time;
+
+            uint32_t mh = hashes / 1000000;
+            Mhashes += mh;
+            hashes -= mh * 1000000;
+
+            // Prepare data for new jobs
+            mMiner = calculateMiningData(mWorker, mJob);
+
+            memset(mMiner.bytearray_blockheader + 80, 0, 128 - 80);
+            mMiner.bytearray_blockheader[80] = 0x80;
+            mMiner.bytearray_blockheader[126] = 0x02;
+            mMiner.bytearray_blockheader[127] = 0x80;
+
+            nerd_mids(diget_mid, mMiner.bytearray_blockheader);
+            nerd_sha256_bake(diget_mid, mMiner.bytearray_blockheader + 64, bake);
+
+#ifdef HARDWARE_SHA265
+#if defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
+            esp_sha_acquire_hardware();
+            sha_hal_hash_block(SHA2_256, mMiner.bytearray_blockheader, 64 / 4, true);
+            sha_hal_read_digest(SHA2_256, hw_midstate);
+            esp_sha_release_hardware();
+#endif
+#endif
+
+#if defined(CONFIG_IDF_TARGET_ESP32)
+            for (int i = 0; i < 32; ++i)
+              ((uint32_t *)sha_buffer_swap)[i] = __builtin_bswap32(((const uint32_t *)(mMiner.bytearray_blockheader))[i]);
+#endif
+
+#ifdef RANDOM_NONCE
+            nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
+#else
+#ifdef I2C_SLAVE
+            if (!i2c_slave_vector.empty())
+              nonce_pool = 0x10000000;
+            else
+#endif
+              nonce_pool = 0xDA54E700; // nonce 0x00000000 is not possible, start from some random nonce
+#endif
+
+            {
+              std::lock_guard<std::mutex> lock(s_job_mutex);
+              for (int i = 0; i < 4; ++i)
+              {
+#if 1
+                JobPush(s_job_request_list_sw, job_pool, nonce_pool, NONCE_PER_JOB_SW, currentPoolDifficulty, mMiner.bytearray_blockheader, diget_mid, bake);
+#ifdef RANDOM_NONCE
+                nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
+#else
+                nonce_pool += NONCE_PER_JOB_SW;
+#endif
+#endif
+#ifdef HARDWARE_SHA265
+#if defined(CONFIG_IDF_TARGET_ESP32)
+                JobPush(s_job_request_list_hw, job_pool, nonce_pool, NONCE_PER_JOB_HW, currentPoolDifficulty, sha_buffer_swap, hw_midstate, bake);
+#else
+                JobPush(s_job_request_list_hw, job_pool, nonce_pool, NONCE_PER_JOB_HW, currentPoolDifficulty, mMiner.bytearray_blockheader, hw_midstate, bake);
+#endif
+#ifdef RANDOM_NONCE
+                nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
+#else
+                nonce_pool += NONCE_PER_JOB_HW;
+#endif
+#endif
+              }
+            }
+#ifdef I2C_SLAVE
+            // Nonce for nonce_pool starts from 0x10000000
+            // For i2c slave we give nonces from 0x20000000, that is 0x10000000 nonces per slave
+            i2c_feed_slaves(i2c_slave_vector, job_pool & 0xFF, 0x20, currentPoolDifficulty, mMiner.bytearray_blockheader);
+#endif
+          }
+          else
+          {
+            Serial.println("M8AX - Error De Análisis, Es Necesario Reiniciar...");
+            client.stop();
+            isMinerSuscribed = false;
+            MiningJobStop(job_pool, s_submition_map);
+          }
+          break;
+        case MINING_SET_DIFFICULTY:
+          parse_mining_set_difficulty(line, currentPoolDifficulty);
+          break;
+        case STRATUM_SUCCESS:
+        {
+          unsigned long id = parse_extract_id(line);
+          auto itt = s_submition_map.find(id);
+          if (itt != s_submition_map.end())
+          {
+            if (itt->second->diff > best_diff)
+              best_diff = itt->second->diff;
+            if (itt->second->is32bit)
+              shares++;
+            if (itt->second->isValid)
+            {
+              Serial.println("M8AX - !!! FELICIDADES !!! BLOQUE VÁLIDO ENCONTRADO...");
+              valids++;
+            }
+            s_submition_map.erase(itt);
+          }
+        }
+        break;
+        case STRATUM_PARSE_ERROR:
+        {
+          unsigned long id = parse_extract_id(line);
+          auto itt = s_submition_map.find(id);
+          if (itt != s_submition_map.end())
+          {
+            Serial.printf("M8AX - Rechazo De Envío %d\n", id);
+            s_submition_map.erase(itt);
+          }
+        }
+        break;
+        default:
+          Serial.println("  M8AX - JSON Analizado: Desconocido");
+          break;
         }
       }
-      uint32_t time_end = millis();
-      // if (nonces_done > 16384)
-      // Serial.printf("Harvest slaves in %dms hashes=%d\n", time_end - time_start, nonces_done);
-      if (time_end > time_start)
+
+      std::list<std::shared_ptr<JobResult>> job_result_list;
+#ifdef I2C_SLAVE
+      if (i2c_slave_vector.empty() || job_pool == 0xFFFFFFFF)
       {
-        uint32_t elapsed = time_end - time_start;
-        if (elapsed < 50)
-          vTaskDelay((50 - elapsed) / portTICK_PERIOD_MS);
+        vTaskDelay(50 / portTICK_PERIOD_MS); // Small delay
       }
       else
-        vTaskDelay(40 / portTICK_PERIOD_MS);
-    }
+      {
+        uint32_t time_start = millis();
+        i2c_hit_slaves(i2c_slave_vector);
+        vTaskDelay(5 / portTICK_PERIOD_MS);
+        uint32_t nonces_done = 0;
+        std::vector<uint32_t> nonce_vector = i2c_harvest_slaves(i2c_slave_vector, job_pool & 0xFF, nonces_done);
+        hashes += nonces_done;
+        for (size_t n = 0; n < nonce_vector.size(); ++n)
+        {
+          if (!minerRamOk())
+            break;
+          std::shared_ptr<JobResult> result = std::make_shared<JobResult>();
+          ((uint32_t *)(mMiner.bytearray_blockheader + 64 + 12))[0] = nonce_vector[n];
+          if (nerd_sha256d_baked(diget_mid, mMiner.bytearray_blockheader + 64, bake, result->hash))
+          {
+            result->id = job_pool;
+            result->nonce = nonce_vector[n];
+            result->nonce_count = 0;
+            result->difficulty = diff_from_target(result->hash);
+            job_result_list.push_back(result);
+          }
+        }
+        uint32_t time_end = millis();
+        // if (nonces_done > 16384)
+        // Serial.printf("Harvest slaves in %dms hashes=%d\n", time_end - time_start, nonces_done);
+        if (time_end > time_start)
+        {
+          uint32_t elapsed = time_end - time_start;
+          if (elapsed < 50)
+            vTaskDelay((50 - elapsed) / portTICK_PERIOD_MS);
+        }
+        else
+          vTaskDelay(40 / portTICK_PERIOD_MS);
+      }
 #else
-    vTaskDelay(50 / portTICK_PERIOD_MS); // Small delay
+      vTaskDelay(50 / portTICK_PERIOD_MS); // Small delay
 #endif
 
-    if (job_pool != 0xFFFFFFFF)
-    {
-      std::lock_guard<std::mutex> lock(s_job_mutex);
-      job_result_list.insert(job_result_list.end(), s_job_result_list.begin(), s_job_result_list.end());
-      s_job_result_list.clear();
+      if (job_pool != 0xFFFFFFFF)
+      {
+        std::lock_guard<std::mutex> lock(s_job_mutex);
+        if (minerRamOk())
+        {
+          job_result_list.insert(job_result_list.end(), s_job_result_list.begin(), s_job_result_list.end());
+          s_job_result_list.clear();
+        }
 
 #if 1
-      while (s_job_request_list_sw.size() < 4)
-      {
-        JobPush(s_job_request_list_sw, job_pool, nonce_pool, NONCE_PER_JOB_SW, currentPoolDifficulty, mMiner.bytearray_blockheader, diget_mid, bake);
+        while (s_job_request_list_sw.size() < 4)
+        {
+          if (!JobPush(s_job_request_list_sw, job_pool, nonce_pool, NONCE_PER_JOB_SW, currentPoolDifficulty, mMiner.bytearray_blockheader, diget_mid, bake))
+            break;
 #ifdef RANDOM_NONCE
-        nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
+          nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
 #else
-        nonce_pool += NONCE_PER_JOB_SW;
+          nonce_pool += NONCE_PER_JOB_SW;
 #endif
-      }
+        }
 #endif
 
 #ifdef HARDWARE_SHA265
-      while (s_job_request_list_hw.size() < 4)
-      {
+        while (s_job_request_list_hw.size() < 4)
+        {
 #if defined(CONFIG_IDF_TARGET_ESP32)
-        JobPush(s_job_request_list_hw, job_pool, nonce_pool, NONCE_PER_JOB_HW, currentPoolDifficulty, sha_buffer_swap, hw_midstate, bake);
+          if (!JobPush(s_job_request_list_hw, job_pool, nonce_pool, NONCE_PER_JOB_HW, currentPoolDifficulty, sha_buffer_swap, hw_midstate, bake))
+            break;
 #else
-        JobPush(s_job_request_list_hw, job_pool, nonce_pool, NONCE_PER_JOB_HW, currentPoolDifficulty, mMiner.bytearray_blockheader, hw_midstate, bake);
+          if (!JobPush(s_job_request_list_hw, job_pool, nonce_pool, NONCE_PER_JOB_HW, currentPoolDifficulty, mMiner.bytearray_blockheader, hw_midstate, bake))
+            break;
 #endif
 #ifdef RANDOM_NONCE
-        nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
+          nonce_pool = RandomGet() & RANDOM_NONCE_MASK;
 #else
-        nonce_pool += NONCE_PER_JOB_HW;
+          nonce_pool += NONCE_PER_JOB_HW;
 #endif
-      }
-#endif
-    }
-
-    while (!job_result_list.empty())
-    {
-      std::shared_ptr<JobResult> res = job_result_list.front();
-      job_result_list.pop_front();
-
-      hashes += res->nonce_count;
-      if (res->difficulty > currentPoolDifficulty && job_pool == res->id && res->nonce != 0xFFFFFFFF)
-      {
-        if (!client.connected())
-          break;
-        unsigned long sumbit_id = 0;
-        tx_mining_submit(client, mWorker, mJob, res->nonce, sumbit_id);
-        Serial.print("   - Acción De Dificultad Actual : ");
-        Serial.println(res->difficulty, 12);
-        Serial.print("   - Dificultad Actual De La Pool: ");
-        Serial.println(currentPoolDifficulty, 12);
-        Serial.print("   - TRANSACCIÓN TX              : ");
-        for (size_t i = 0; i < 32; i++)
-          Serial.printf("%02x", res->hash[i]);
-        Serial.println("");
-        mLastTXtoPool = millis();
-        std::shared_ptr<Submition> submition = std::make_shared<Submition>();
-        submition->diff = res->difficulty;
-        submition->is32bit = (res->hash[29] == 0 && res->hash[28] == 0);
-        if (submition->is32bit)
-        {
-          submition->isValid = checkValid(res->hash, mMiner.bytearray_target);
         }
-        else
-          submition->isValid = false;
-
-        s_submition_map.insert(std::make_pair(sumbit_id, submition));
-        if (s_submition_map.size() > 32)
-          s_submition_map.erase(s_submition_map.begin());
+#endif
       }
+
+      while (!job_result_list.empty())
+      {
+        std::shared_ptr<JobResult> res = job_result_list.front();
+        job_result_list.pop_front();
+
+        hashes += res->nonce_count;
+        if (res->difficulty > currentPoolDifficulty && job_pool == res->id && res->nonce != 0xFFFFFFFF)
+        {
+          if (!client.connected())
+            break;
+          unsigned long sumbit_id = 0;
+          tx_mining_submit(client, mWorker, mJob, res->nonce, sumbit_id);
+          Serial.print("   - Acción De Dificultad Actual : ");
+          Serial.println(res->difficulty, 12);
+          Serial.print("   - Dificultad Actual De La Pool: ");
+          Serial.println(currentPoolDifficulty, 12);
+          Serial.print("   - TRANSACCIÓN TX              : ");
+          for (size_t i = 0; i < 32; i++)
+            Serial.printf("%02x", res->hash[i]);
+          Serial.println("");
+          mLastTXtoPool = millis();
+          if (!minerRamOk())
+            continue;
+          std::shared_ptr<Submition> submition = std::make_shared<Submition>();
+          submition->diff = res->difficulty;
+          submition->is32bit = (res->hash[29] == 0 && res->hash[28] == 0);
+          if (submition->is32bit)
+          {
+            submition->isValid = checkValid(res->hash, mMiner.bytearray_target);
+          }
+          else
+            submition->isValid = false;
+
+          s_submition_map.insert(std::make_pair(sumbit_id, submition));
+          if (s_submition_map.size() > 32)
+            s_submition_map.erase(s_submition_map.begin());
+        }
+      }
+    }
+    catch (const std::bad_alloc &)
+    {
+      Serial.println("M8AX - [TRABAJADOR] Sin RAM Libre: Espero Un Segundo Y Reintento");
+      vTaskDelay(1000 / portTICK_PERIOD_MS);
     }
   }
 }
@@ -616,7 +655,7 @@ void minerWorkerSw(void *task_id)
       std::lock_guard<std::mutex> lock(s_job_mutex);
       if (result)
       {
-        if (s_job_result_list.size() < 16)
+        if (s_job_result_list.size() < 16 && minerRamOk())
           s_job_result_list.push_back(result);
         result.reset();
       }
@@ -630,6 +669,13 @@ void minerWorkerSw(void *task_id)
     }
     if (job)
     {
+      if (!minerRamOk())
+      {
+        job.reset();
+        vTaskDelay(100 / portTICK_PERIOD_MS);
+        esp_task_wdt_reset();
+        continue;
+      }
       result = std::make_shared<JobResult>();
       result->difficulty = job->difficulty;
       result->nonce = 0xFFFFFFFF;
@@ -824,7 +870,7 @@ void minerWorkerHw(void *task_id)
       std::lock_guard<std::mutex> lock(s_job_mutex);
       if (result)
       {
-        if (s_job_result_list.size() < 16)
+        if (s_job_result_list.size() < 16 && minerRamOk())
           s_job_result_list.push_back(result);
         result.reset();
       }
@@ -838,6 +884,13 @@ void minerWorkerHw(void *task_id)
     }
     if (job)
     {
+      if (!minerRamOk())
+      {
+        job.reset();
+        vTaskDelay(100 / portTICK_PERIOD_MS);
+        esp_task_wdt_reset();
+        continue;
+      }
       result = std::make_shared<JobResult>();
       result->id = job->id;
       result->nonce = 0xFFFFFFFF;
@@ -1068,7 +1121,7 @@ void minerWorkerHw(void *task_id)
       std::lock_guard<std::mutex> lock(s_job_mutex);
       if (result)
       {
-        if (s_job_result_list.size() < 16)
+        if (s_job_result_list.size() < 16 && minerRamOk())
           s_job_result_list.push_back(result);
         result.reset();
       }
@@ -1082,6 +1135,13 @@ void minerWorkerHw(void *task_id)
     }
     if (job)
     {
+      if (!minerRamOk())
+      {
+        job.reset();
+        vTaskDelay(100 / portTICK_PERIOD_MS);
+        esp_task_wdt_reset();
+        continue;
+      }
       result = std::make_shared<JobResult>();
       result->id = job->id;
       result->nonce = 0xFFFFFFFF;
