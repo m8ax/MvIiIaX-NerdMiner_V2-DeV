@@ -149,7 +149,7 @@
  *
  *                                 HASHRATE - 380 / 390 KH/S
  *
- *                     Tmp. De Programación 26H - 27110 Líneas De Código
+ *                     Tmp. De Programación 27H - 27625 Líneas De Código
  *                     -------------------------------------------------
  *
  ****************************************************************************************************************/
@@ -398,16 +398,16 @@ static bool pantallaPesadaActiva();
 bool obtenerVariacionesBTC(String &variacion1dia, String &variacion1semana)
 {
   if (pantallaPesadaActiva())
-    return false; // en las pantallas gordas no se hace la peticion
+    return false;
   HTTPClient http;
   http.begin(apiURL);
   int httpCode = http.GET();
-  if (httpCode > 0)
+  if (httpCode == HTTP_CODE_OK)
   {
     String payload = http.getString();
     DynamicJsonDocument doc(2048);
     DeserializationError error = deserializeJson(doc, payload);
-    if (!error)
+    if (!error && !doc[0]["price_change_percentage_24h_in_currency"].isNull() && !doc[0]["price_change_percentage_7d_in_currency"].isNull())
     {
       float cambio24h = doc[0]["price_change_percentage_24h_in_currency"];
       float cambio7d = doc[0]["price_change_percentage_7d_in_currency"];
@@ -416,15 +416,10 @@ bool obtenerVariacionesBTC(String &variacion1dia, String &variacion1semana)
       http.end();
       return true;
     }
-    else
-    {
-      Serial.println("M8AX - Error Al Parsear JSON.");
-    }
+    Serial.println("M8AX - Variaciones BTC: Respuesta Sin Datos.");
   }
   else
-  {
-    Serial.println("M8AX - Error Al Hacer La Petición HTTP.");
-  }
+    Serial.printf("M8AX - Error HTTP %d En Variaciones BTC.\n", httpCode);
   http.end();
   return false;
 }
@@ -912,51 +907,33 @@ String getQuote()
   http.begin(serverName);
   http.addHeader("Content-Type", "application/json");
   String quote = "ERROR AL OBTENER LA CITA... Mi Lema Es - ( ... Por Muchas Vueltas Que Demos, Siempre Tendremos El Culo Atras ... )\n\n- M8AX"; // Valor por defecto en caso de error
-  int httpResponseCode = 0;
-  int attempts = 0;
-  const int maxAttempts = 5; // Número máximo de intentos
-
-  while (httpResponseCode <= 0 && attempts < maxAttempts)
+  bool ok = false;
+  for (int attempts = 1; attempts <= 5 && !ok; attempts++)
   {
-    // Realizar la solicitud GET
-    httpResponseCode = http.GET();
-    attempts++;
+    int code = http.GET();
     taskYIELD();
-    if (httpResponseCode > 0)
+    if (code == HTTP_CODE_OK)
     {
       String payload = http.getString();
-
-      // Parsear el JSON
       DynamicJsonDocument doc(1024);
-      deserializeJson(doc, payload);
-      payload = "";
-      payload.reserve(0);
-
-      // Extraer la cita y el autor
-      String quoteText = doc["quote"].as<String>();
-      String author = doc["author"].as<String>();
-
-      quote = "\"" + quoteText + "\"\n\n- " + author;
-      Serial.println("M8AX - Frase Número - " + String(numfrases) + " - " + quote + " - " + String(quote.length()) + " Caracteres");
-      quoteText = "";
-      author = "";
-      doc.clear();
-      doc.shrinkToFit();
-      taskYIELD();
-      quoteText.reserve(0);
-      author.reserve(0);
+      DeserializationError err = deserializeJson(doc, payload);
+      if (!err && doc["quote"].is<const char *>())
+      {
+        String quoteText = doc["quote"].as<String>();
+        String author = doc["author"].as<String>();
+        quote = "\"" + quoteText + "\"\n\n- " + author;
+        Serial.println("M8AX - Frase Número - " + String(numfrases) + " - " + quote + " - " + String(quote.length()) + " Caracteres");
+        ok = true;
+      }
     }
-    else
+    if (!ok)
     {
       Serial.println("M8AX - Error Al Recibir La Cita. Reintentando...");
-      delay(1000); // Esperar 1 segundos antes de volver a intentar
+      delay(1000);
     }
   }
-
-  if (attempts == maxAttempts)
-  {
+  if (!ok)
     Serial.println("M8AX - Se Alcanzó El Número Máximo De Intentos...");
-  }
   http.end();
   return quote;
 }
@@ -1331,10 +1308,12 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
       return std::make_pair(ciudad, temperatura);
     }
     ciudad = doc["city"].as<String>();
-    latitud = String(doc["lat"].as<float>(), 6);
-    longitud = String(doc["lon"].as<float>(), 6);
     if (!doc["lat"].isNull() && !doc["lon"].isNull())
+    {
+      latitud = String(doc["lat"].as<float>(), 6);
+      longitud = String(doc["lon"].as<float>(), 6);
       calcSol(doc["lat"].as<double>(), doc["lon"].as<double>());
+    }
     Serial.println("M8AX - Obtenida Ciudad");
   }
   else
@@ -1411,11 +1390,372 @@ void obtenerLocYTemp()
   Tresultado = obtenerCiudadYTemperatura(getPublicIP());
 }
 
+/***************************************************************************
+ *  M8AX - REPINTADO SIN PARPADEO
+ *
+ *  Antes, estas pantallas ( Datos Del Minero, Gracias, Frases Bitcoin, QR Bitcoin, Reloj Rico / No Rico,
+ *  Gran Hash y Factorizacion Nerd ) borraban 320x170 o repintaban la imagen entera en cada actualizacion
+ *  y volvian a escribirlo todo, y eso se veia como un parpadeo.
+ *
+ *  Ahora el fondo se pinta UNA sola vez al entrar en la pantalla y despues cada texto solo se borra
+ *  cuando CAMBIA, y solo su propio rectangulo ( se restaura el fondo o se pone en negro ). Los textos que
+ *  no cambian simplemente se vuelven a escribir encima ( con el color nuevo ) sin borrar nada.
+ *
+ *  Sin sprites ni buffers de pantalla: solo una tabla fija de M8_CAMPOS campos ( 16 bytes cada uno ).
+ ***************************************************************************/
+#define M8_CAMPOS 40
+#define M8_ALTO 170 // zona que repintan estas pantallas ( debajo va la barra del pool )
+
+struct M8Campo
+{
+  int16_t kx, ky;     // donde se pone el cursor ( identifica el campo )
+  int16_t x, y, w, h; // rectangulo que ocupo la ultima vez
+  uint32_t hash;      // hash del ultimo texto
+};
+static M8Campo m8Campos[M8_CAMPOS];
+static uint8_t m8NCampos = 0;
+static const uint16_t *m8Fondo = nullptr; // imagen de fondo ( nullptr = fondo negro )
+static bool m8AgujaOk = false, m8RelojOk = false, m8LunaOk = false;
+static int m8AgX = 0, m8AgY = 0, m8QrH = -1, m8QrM = -1, m8QrS = -1, m8RuidoLim = 0, m8DadoPrev = -1, m8MonedaPrev = -1;
+static uint32_t m8RuidoSem = 0;
+static float m8Ang[4];
+
+// Se llama al entrar en la pantalla ( hasChangedScreen ), justo despues de pintar el fondo
+static void m8Reset(const uint16_t *img)
+{
+  m8NCampos = 0;
+  m8Fondo = img;
+  m8AgujaOk = m8RelojOk = m8LunaOk = false;
+  m8QrH = m8QrM = m8QrS = -1;
+  m8RuidoLim = 0;
+  m8DadoPrev = m8MonedaPrev = -1;
+}
+
+// Restaura el fondo ( imagen o negro ) solo en un rectangulo
+static void m8Borra(int x, int y, int w, int h)
+{
+  if (x < 0)
+  {
+    w += x;
+    x = 0;
+  }
+  if (y < 0)
+  {
+    h += y;
+    y = 0;
+  }
+  if (x + w > 320)
+    w = 320 - x;
+  if (y + h > M8_ALTO)
+    h = M8_ALTO - y;
+  if (w <= 0 || h <= 0)
+    return;
+  if (!m8Fondo)
+  {
+    tft.fillRect(x, y, w, h, TFT_BLACK);
+    return;
+  }
+  for (int r = 0; r < h; r++)
+    tft.pushImage(x, y + r, w, 1, m8Fondo + (size_t)(y + r) * initWidth + x);
+}
+
+// Restaura el fondo solo a lo largo de una recta ( la aguja del reloj de KH/s )
+static void m8BorraLinea(int x0, int y0, int x1, int y1)
+{
+  const int ya = (y0 < y1) ? y0 : y1, yb = (y0 < y1) ? y1 : y0;
+  const int xmin = ((x0 < x1) ? x0 : x1) - 1, xmax = ((x0 < x1) ? x1 : x0) + 1;
+  for (int y = ya; y <= yb; y++)
+  {
+    int xa, xb;
+    if (y1 == y0)
+    {
+      xa = xmin;
+      xb = xmax;
+    }
+    else
+    {
+      const float t0 = ((float)y - 0.5f - y0) / (float)(y1 - y0);
+      const float t1 = ((float)y + 0.5f - y0) / (float)(y1 - y0);
+      float xA = x0 + t0 * (x1 - x0), xB = x0 + t1 * (x1 - x0);
+      if (xA > xB)
+      {
+        const float t = xA;
+        xA = xB;
+        xB = t;
+      }
+      xa = (int)floorf(xA) - 1;
+      xb = (int)ceilf(xB) + 1;
+      if (xa < xmin)
+        xa = xmin;
+      if (xb > xmax)
+        xb = xmax;
+    }
+    m8Borra(xa, y, xb - xa + 1, 1);
+  }
+}
+
+static uint32_t m8Hash(const String &s)
+{
+  uint32_t h = 2166136261u;
+  for (unsigned int i = 0; i < s.length(); i++)
+  {
+    h ^= (uint8_t)s[i];
+    h *= 16777619u;
+  }
+  return h ^ (uint32_t)s.length();
+}
+
+// Recibe lo que escribiria tft.print() y lo deja en un String ( mismo formato exacto )
+struct M8Str : public Print
+{
+  String s;
+  size_t write(uint8_t c) override
+  {
+    s += (char)c;
+    return 1;
+  }
+};
+
+// Rectangulo que ocupa un texto con fuente normal ( TFT_eSPI lo parte en lineas al llegar al borde derecho )
+static void m8RectTxt(const String &s, int cx, int cy, int &rx, int &ry, int &rw, int &rh, int extra)
+{
+  const int sw = tft.width();
+  const int w = tft.textWidth(s), h = tft.fontHeight();
+  if (cx + w <= sw)
+  {
+    rx = cx;
+    ry = cy;
+    rw = w;
+    rh = h;
+    return;
+  }
+  const int n = s.length();
+  int cw = (n > 0) ? (w + n - 1) / n : 6; // ancho de un caracter
+  if (cw < 1)
+    cw = 1;
+  int n1 = (sw - cx) / cw; // caracteres que caben en la primera linea
+  if (n1 < 0)
+    n1 = 0;
+  int nn = sw / cw; // y en las siguientes
+  if (nn < 1)
+    nn = 1;
+  int lineas = 1;
+  if (n > n1)
+    lineas += (n - n1 + nn - 1) / nn;
+  lineas += extra; // en fuentes de ancho variable el reparto en lineas es aproximado: una de margen
+  rx = 0;
+  ry = cy;
+  rw = sw;
+  rh = lineas * h;
+}
+
+// Rectangulo que ocupa un texto con fuente FreeFont ( el cursor Y es la linea base )
+static void m8RectGfx(const GFXfont *f, int size, const String &s, int cx, int cy, int &rx, int &ry, int &rw, int &rh)
+{
+  const int first = pgm_read_word(&f->first), last = pgm_read_word(&f->last);
+  GFXglyph *gl = (GFXglyph *)pgm_read_dword(&f->glyph);
+  int ymin = 0, ymax = 0, xmin = 0;
+  bool ini = false;
+  for (unsigned int i = 0; i < s.length(); i++)
+  {
+    const int c = (uint8_t)s[i];
+    if (c < first || c > last)
+      continue;
+    GFXglyph *g = &gl[c - first];
+    const int yo = (int8_t)pgm_read_byte(&g->yOffset), hh = pgm_read_byte(&g->height), xo = (int8_t)pgm_read_byte(&g->xOffset);
+    if (!ini)
+    {
+      ymin = yo;
+      ymax = yo + hh;
+      xmin = xo;
+      ini = true;
+    }
+    else
+    {
+      if (yo < ymin)
+        ymin = yo;
+      if (yo + hh > ymax)
+        ymax = yo + hh;
+      if (xo < xmin)
+        xmin = xo;
+    }
+  }
+  if (xmin > 0)
+    xmin = 0;
+  const int w = tft.textWidth(s);
+  rx = cx + xmin * size - 2;
+  ry = cy + ymin * size - 2;
+  rw = (cx + w + 4 * size) - rx;
+  rh = (ymax - ymin) * size + 4;
+}
+
+// "Pluma" que sustituye a tft.setCursor / setTextSize / setTextColor / print en estas pantallas
+struct M8Pen
+{
+  int cx = 0, cy = 0, gsz = 1;
+  uint8_t fnt = 1;
+  const GFXfont *gfx = nullptr;
+  void setCursor(int x, int y)
+  {
+    cx = x;
+    cy = y;
+    tft.setCursor(x, y);
+  }
+  void setTextSize(uint8_t s)
+  {
+    gsz = s;
+    tft.setTextSize(s);
+  }
+  void setTextColor(uint16_t c) { tft.setTextColor(c); }
+  void setTextFont(uint8_t f)
+  {
+    gfx = nullptr;
+    fnt = f;
+    tft.setTextFont(f);
+  }
+  void setFreeFont(const GFXfont *f)
+  {
+    gfx = f;
+    fnt = 1;
+    tft.setFreeFont(f);
+  }
+  template <typename T>
+  void print(const T &v);
+};
+static M8Pen m8p;
+
+template <typename T>
+void M8Pen::print(const T &v)
+{
+  M8Str m;
+  m.print(v);
+  const String &s = m.s;
+  int rx, ry, rw, rh;
+  if (gfx)
+    m8RectGfx(gfx, gsz, s, cx, cy, rx, ry, rw, rh);
+  else
+    m8RectTxt(s, cx, cy, rx, ry, rw, rh, (fnt != 1) ? 1 : 0);
+  const uint32_t hs = m8Hash(s);
+  M8Campo *c = nullptr;
+  for (uint8_t i = 0; i < m8NCampos; i++)
+    if (m8Campos[i].kx == cx && m8Campos[i].ky == cy)
+    {
+      c = &m8Campos[i];
+      break;
+    }
+  bool cambio = true;
+  int bx = rx, by = ry, bw = rw, bh = rh;
+  if (c)
+  {
+    if (c->hash == hs && c->x == rx && c->y == ry && c->w == rw && c->h == rh)
+      cambio = false; // mismo texto en el mismo sitio: solo se repinta encima
+    else
+    {
+      const int x2 = (rx + rw > c->x + c->w) ? rx + rw : c->x + c->w;
+      const int y2 = (ry + rh > c->y + c->h) ? ry + rh : c->y + c->h;
+      bx = (rx < c->x) ? rx : c->x;
+      by = (ry < c->y) ? ry : c->y;
+      bw = x2 - bx;
+      bh = y2 - by;
+    }
+  }
+  else if (m8NCampos < M8_CAMPOS)
+  {
+    c = &m8Campos[m8NCampos++];
+    c->kx = cx;
+    c->ky = cy;
+  }
+  if (cambio)
+    m8Borra(bx, by, bw, bh);
+  if (c)
+  {
+    c->x = rx;
+    c->y = ry;
+    c->w = rw;
+    c->h = rh;
+    c->hash = hs;
+  }
+  tft.setCursor(cx, cy);
+  tft.print(s);
+  cx = tft.getCursorX();
+  cy = tft.getCursorY();
+}
+
+// Barra de 3 de alto: pista arriba y abajo, y en el centro la parte llena y el resto de la pista ( sin borrarla antes )
+static void m8Barra3(int x, int y, int total, int llena, uint16_t pista, uint16_t color)
+{
+  if (llena < 0)
+    llena = 0;
+  if (llena > total)
+    llena = total;
+  tft.fillRect(x, y - 1, total + 1, 1, pista);
+  tft.fillRect(x, y + 1, total + 1, 1, pista);
+  tft.fillRect(x, y, llena + 1, 1, color);
+  if (total - llena > 0)
+    tft.fillRect(x + llena + 1, y, total - llena, 1, pista);
+}
+
+// Barra gruesa: primero la parte llena y despues el resto de la pista ( sin borrarla antes )
+static void m8BarraR(int x, int y, int w, int h, int llena, uint16_t pista, uint16_t color)
+{
+  if (llena < 0)
+    llena = 0;
+  if (llena > w)
+    llena = w;
+  if (llena > 0)
+    tft.fillRect(x, y, llena, h, color);
+  if (w - llena > 0)
+    tft.fillRect(x + llena, y, w - llena, h, pista);
+}
+
+// Luna: mismo dibujo que dibujarPorcentajeLunar, pero por lineas y sin borrar antes el circulo
+static void m8Luna(int cx, int cy, int r, float porcentaje)
+{
+  if (porcentaje < 0)
+    porcentaje = 0;
+  if (porcentaje > 100)
+    porcentaje = 100;
+  const int limiteX = cx + (porcentaje / 100.0) * (2 * r) - r;
+  if (!m8LunaOk)
+  {
+    tft.fillCircle(cx, cy, r, TFT_TRANSPARENT);
+    m8LunaOk = true;
+  }
+  for (int y = -r; y <= r; y++)
+  {
+    int dx = 0;
+    while ((dx + 1) * (dx + 1) + y * y <= r * r)
+      dx++;
+    while (dx > 0 && dx * dx + y * y > r * r)
+      dx--;
+    const int a = cx - dx, b = cx + dx;
+    const int lb = (b < limiteX) ? b : limiteX;
+    if (lb >= a)
+      tft.fillRect(a, cy + y, lb - a + 1, 1, colors[colorIndex]);
+    const int ua = (a > limiteX + 1) ? a : limiteX + 1;
+    if (b >= ua)
+      tft.fillRect(ua, cy + y, b - ua + 1, 1, TFT_TRANSPARENT);
+  }
+}
+
+static inline uint32_t m8Xor(uint32_t &s)
+{
+  s ^= s << 13;
+  s ^= s >> 17;
+  s ^= s << 5;
+  return s;
+}
+
 void dibujaAnalogKH(float khs)
 {
   int centerX = 160;
   int centerY = 85, radius = 60;
-  tft.setTextSize(1);
+  if (m8AgujaOk) // la aguja de la vez anterior se borra a lo largo de su recta ( no el reloj entero )
+  {
+    m8BorraLinea(centerX, centerY, m8AgX, m8AgY);
+    m8AgujaOk = false;
+  }
+  m8p.setTextSize(1);
   tft.drawCircle(centerX, centerY, radius, TFT_WHITE);
   for (int i = 0; i < 360; i += 15)
   {
@@ -1436,21 +1776,21 @@ void dibujaAnalogKH(float khs)
     }
     if (i % 90 == 0)
     {
-      tft.setTextColor(TFT_WHITE);
+      m8p.setTextColor(TFT_WHITE);
       int textX = centerX + (radius - 20) * cos(angle); // Coordenadas para el texto
       int textY = centerY + (radius - 20) * sin(angle);
-      tft.setCursor(textX - 5, textY - 5); // Ajustar el texto
+      m8p.setCursor(textX - 5, textY - 5); // Ajustar el texto
       if (i == 0)
-        tft.print("400"); // arriba ( 12h, 0° ): 400 KH/s, es la vuelta completa
+        m8p.print("400"); // arriba ( 12h, 0° ): 400 KH/s, es la vuelta completa
       else if (i == 90)
       {
-        tft.setCursor(textX - 11, textY - 5);
-        tft.print("100"); // derecha ( 3h, 90° ): 100 KH/s
+        m8p.setCursor(textX - 11, textY - 5);
+        m8p.print("100"); // derecha ( 3h, 90° ): 100 KH/s
       }
       else if (i == 180)
-        tft.print("200"); // abajo ( 6h, 180° ): 200 KH/s
+        m8p.print("200"); // abajo ( 6h, 180° ): 200 KH/s
       else if (i == 270)
-        tft.print("300"); // izquierda ( 9h, 270° ): 300 KH/s
+        m8p.print("300"); // izquierda ( 9h, 270° ): 300 KH/s
     }
   }
 
@@ -1473,16 +1813,19 @@ void dibujaAnalogKH(float khs)
 
   // Coordenadas de la punta de la aguja (calculada a partir del ángulo)
   int agujaX = centerX + radius * cos(radianes), agujaY = centerY + radius * sin(radianes);
+  m8AgX = agujaX;
+  m8AgY = agujaY;
+  m8AgujaOk = true;
 
   // Dibujar la aguja
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   tft.drawLine(centerX, centerY, agujaX, agujaY, TFT_GREENYELLOW); // Dibuja la aguja
-  tft.setCursor(142, 96);
-  tft.setTextSize(1);
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(khs));
-  tft.setCursor(142, 105);
-  tft.print(" KH/s");
+  m8p.setCursor(142, 96);
+  m8p.setTextSize(1);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(String(khs));
+  m8p.setCursor(142, 105);
+  m8p.print(" KH/s");
 }
 
 void dibujaQR(String data, int xPos, int yPos, int qrSize, int color)
@@ -1585,8 +1928,14 @@ void relojAnalogicoM8AX(int hours, int minutes, int seconds)
     }
   };
 
-  // Limpiar solo el área del reloj
-  tft.fillRect(clockAreaX, clockAreaY, clockWidth, clockHeight, TFT_BLACK);
+  // Sin borrar el reloj entero: solo se apagan las manecillas de la vez anterior y todo lo demas se repinta encima
+  if (m8RelojOk)
+  {
+    drawHand(m8Ang[0], clockRadius * 0.35, TFT_BLACK, 3);
+    drawHand(m8Ang[1], clockRadius * 0.5, TFT_BLACK, 5);
+    drawHand(m8Ang[2], clockRadius * 0.7, TFT_BLACK, 3);
+    drawHand(m8Ang[3], clockRadius * 0.85, TFT_BLACK, 1);
+  }
 
   // Dibujar círculos del reloj
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -1653,6 +2002,11 @@ void relojAnalogicoM8AX(int hours, int minutes, int seconds)
   drawHand(hourAngle, clockRadius * 0.5, TFT_WHITE, 5);   // Hora blanca
   drawHand(minuteAngle, clockRadius * 0.7, TFT_WHITE, 3); // Minuto blanco
   drawHand(secondAngle, clockRadius * 0.85, TFT_RED, 1);  // Segundo rojo
+  m8Ang[0] = hour24Angle;
+  m8Ang[1] = hourAngle;
+  m8Ang[2] = minuteAngle;
+  m8Ang[3] = secondAngle;
+  m8RelojOk = true;
 
   // Dibujar centro del reloj
   tft.fillCircle(centerX, centerY, 5, TFT_RED);
@@ -1814,7 +2168,7 @@ static void nevarCopos(int n, uint32_t ms, int vel, int pausaMs, bool colorCadaP
 
   for (int i = 0; i < n; i++)
   {
-    x[i] = esp_random() % 536;
+    x[i] = esp_random() % 320;
     y[i] = esp_random() % 240;
   }
   unsigned long startTimeNev = millis();
@@ -1827,7 +2181,7 @@ static void nevarCopos(int n, uint32_t ms, int vel, int pausaMs, bool colorCadaP
       if (y[i] > 240)
       {
         y[i] = 0;
-        x[i] = esp_random() % 536;
+        x[i] = esp_random() % 320;
       }
       if (colorCadaPixel)
         colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -2888,6 +3242,7 @@ static const char WEB_CSS[] PROGMEM =
     ".catch(function(){alert('Error')});"
     "return false}"
     "var bt=0;function bv(s,g){"
+    "var p=document.getElementById('bp');if(p)p.textContent=Math.round(s.value*100/255)+'%';"
     "var n=Date.now();if(!g&&n-bt<200)return;bt=n;"
     "fetch('/b?v='+s.value+(g?'&g=1':''),{method:'POST'}).catch(function(){})}"
     "function st(){"
@@ -2975,7 +3330,20 @@ static const char WEB_CSS[] PROGMEM =
     "})();"
     "</script>";
 
-static bool rutaOk(const char *p) { return p[0] == '/' && !strstr(p, ".."); }
+static bool rutaOk(const char *p)
+{
+  if (p[0] != '/')
+    return false;
+  for (const char *s = p; *s;)
+  {
+    const char *e = strchr(s, '/');
+    size_t ln = e ? (size_t)(e - s) : strlen(s);
+    if (ln == 2 && s[0] == '.' && s[1] == '.')
+      return false;
+    s = e ? e + 1 : s + ln;
+  }
+  return true;
+}
 
 static void webEnv(const char *s) { web.sendContent(s, strlen(s)); }
 
@@ -3320,7 +3688,7 @@ static void webBarra()
            m8axPantallaOn ? "Apagar Pantalla" : "Encender Pantalla", m8axParp ? "Parar Parpadeo" : "Parpadear 60 s",
            m8axLedsApagados ? "Encender LEDs" : "Apagar LEDs");
   webEnv(l);
-  snprintf(l, sizeof(l), "<div class=m>Brillo <input type=range min=10 max=255 value=%d style='width:70%%;vertical-align:middle' oninput='bv(this,0)' onchange='bv(this,1)'></div>", (int)Settings.Brightness);
+  snprintf(l, sizeof(l), "<div class=m>Brillo <input type=range min=10 max=255 value=%d style='width:60%%;vertical-align:middle' oninput='bv(this,0)' onchange='bv(this,1)'> <b id=bp style='color:#f7931a'>%d%%</b></div>", (int)Settings.Brightness, (int)((Settings.Brightness * 100 + 127) / 255));
   webEnv(l);
   webEnv("<div class=m>Dejar Mensaje En El Minero<br>"
          "<canvas id=pz width=160 height=120 style='width:100%;max-width:480px;aspect-ratio:4/3;background:#000;border:1px solid #f7931a;border-radius:6px;touch-action:none;cursor:crosshair;image-rendering:pixelated;margin:6px 0'></canvas><br>"
@@ -3643,7 +4011,6 @@ static void webSubida()
   }
   else if (up.status == UPLOAD_FILE_ABORTED)
   {
-    webSubFallo = true;
     if (webSubF)
     {
       webSubF.close();
@@ -3652,6 +4019,7 @@ static void webSubida()
     }
     if (sdOk)
       webSdCierra(); // si se corta la subida, devuelve el bus SPI al táctil
+    webSubFallo = false;
   }
 }
 
@@ -3717,7 +4085,7 @@ static void webListar()
   web.send(200, "text/html; charset=utf-8", "");
   web.sendContent(WEB_CSS, sizeof(WEB_CSS) - 1);
 
-  char ruta[128], enc[192], nom[64], tam[16], tar[16], u[16], v[16], l[600];
+  char ruta[128], enc[400], nom[64], tam[16], tar[16], u[16], v[16], l[1200];
 
   webEnv("<div class=m><a href='/'>&#128190; SD</a>");
   ruta[0] = 0; // aquí hace de acumulador de la miga
@@ -3766,7 +4134,7 @@ static void webListar()
   for (int pasada = 0; pasada < 2; pasada++) // primero carpetas, luego archivos
   {
     root.rewindDirectory();
-    while (nd + nf < 200)
+    while ((pasada == 0 ? nd : nf) < 200)
     {
       File f = root.openNextFile();
       if (!f)
@@ -3944,13 +4312,15 @@ bool recopilaTelegram()
   sprintf(fechaFormateada, "%02d/%02d/%04d", dia, mes, anio);
   String LUNAP = lunitaporc(fechaFormateada, horaFormateada);
   prebitco = preciob().c_str();
-  alturabloque = alturab().c_str();
+  String nuevaAltura = alturab();
+  if (nuevaAltura.toInt() > 0)
+    alturabloque = nuevaAltura; // si falla, se queda la última buena
   int altura = 1;
   int bloquesPorHalving = 210000;
   int bloquesCompletados = 1;
   int bloquesRestantes = 1;
   float porcentaje = 0.00;
-  if (alturabloque.length() > 0)
+  if (alturabloque.toInt() > 0)
   {
     altura = alturabloque.toInt();
     bloquesCompletados = altura % bloquesPorHalving;
@@ -4020,12 +4390,17 @@ bool recopilaTelegram()
   cadenaEnvio += "Pool De Minería - " + Settings.PoolAddress + "\n";
   cadenaEnvio += "Puerto Del Pool - " + String(Settings.PoolPort) + "\n";
   cadenaEnvio += "Tu Wallet De BTC - " + String(Settings.BtcWallet) + "\n";
-  cadenaEnvio += "Precio De BTC - " + String(prebitco) + " | Var. 1 Sem -> " + variacion1semana + " | Var. 1 Día -> " + variacion1dia + "\n";
-  cadenaEnvio += "Bloques Minados - " + String(alturabloque) + "\n";
-  bloquesCompletados = altura % bloquesPorHalving;
-  bloquesRestantes = bloquesPorHalving - bloquesCompletados;
-  cadenaEnvio += "Bloques Restantes Para Halving - " + String(bloquesRestantes) + "\n";
-  cadenaEnvio += "Progreso Hacia El Halving - " + String(210000 - bloquesRestantes) + " Bloques | " + String(porcentaje, 2) + "% Completado\n";
+  cadenaEnvio += "Precio De BTC - " + String(prebitco) + " | Var. 1 Sem -> " + (variacion1semana.length() ? variacion1semana : String("ERROR")) + " | Var. 1 Día -> " + (variacion1dia.length() ? variacion1dia : String("ERROR")) + "\n";
+  if (alturabloque.toInt() > 0)
+  {
+    cadenaEnvio += "Bloques Minados - " + alturabloque + "\n";
+    bloquesCompletados = altura % bloquesPorHalving;
+    bloquesRestantes = bloquesPorHalving - bloquesCompletados;
+    cadenaEnvio += "Bloques Restantes Para Halving - " + String(bloquesRestantes) + "\n";
+    cadenaEnvio += "Progreso Hacia El Halving - " + String(bloquesCompletados) + " Bloques | " + String(porcentaje, 2) + "% Completado\n";
+  }
+  else
+    cadenaEnvio += "Bloques Minados - ERROR | Halving - ERROR ( Sin Datos De Blockstream )\n";
   cadenaEnvio += "Tu IP - " + getPublicIP() + "\n";
   cadenaEnvio += "WiFi RSSI " + String(WiFi.RSSI()) + " | Señal 1 A 6 - " + evaluarRSSI(String(WiFi.RSSI())) + "\n";
   cadenaEnvio += urlsm8ax[indice];
@@ -4714,6 +5089,45 @@ static bool mensajeBloque(bool ingles)
 
 /***********************************************************************************************
  *
+ *   Cartel al tocar el centro de la barra de precios: "No Toques" en español o en inglés
+ *   ( al azar ), centrado, durante 1 segundo. \xA8 = ¿   \xAD = ¡   \x82 = é en la fuente 1.
+ *
+ ***********************************************************************************************/
+static void cartelNoToques()
+{
+  bool ingles = esp_random() & 1;
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextPadding(0);
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(3);
+  tft.setTextColor(colors[esp_random() % (sizeof(colors) / sizeof(colors[0]))]);
+  if (ingles)
+  {
+    tft.drawString("Don't Touch!", 160, 84);
+    tft.drawString("Why Are You", 160, 132);
+    tft.drawString("Touching?", 160, 162);
+  }
+  else
+  {
+    tft.drawString("\xADNo Toques!", 160, 96);
+    tft.drawString("\xA8Por Qu\x82 Tocas?", 160, 144);
+  }
+  delay(1000);
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextSize(1);
+
+  // Si se deja el dedo puesto, no vuelve a salir hasta que se levante ( espera 3 s como mucho )
+  int16_t tx, ty;
+  unsigned long t0 = millis();
+  while (touch.getXY(tx, ty) && millis() - t0 < 3000)
+    delay(30);
+}
+
+/***********************************************************************************************
+ *
  *   Pinta un recuadro de la barra de abajo ( 2 monedas + texto del pie ). Vale para un sprite
  *   o para la pantalla directa: si no hay RAM para el sprite, el texto sale igual sin él.
  *   ox, oy = esquina del recuadro donde empieza a dibujar ( 0, 0 dentro del sprite ).
@@ -5174,13 +5588,21 @@ void esp32_2432S028R_ClockScreen(unsigned long mElapsed)
   if (detectar2 == 0)
   {
     prebitco = preciob().c_str();
-    alturabloque = alturab().c_str();
+    {
+      String n = alturab();
+      if (n.toInt() > 0)
+        alturabloque = n;
+    }
   }
   detectar2++;
   if (detectar2 % 60 == 0)
   {
     prebitco = preciob().c_str();
-    alturabloque = alturab().c_str();
+    {
+      String n = alturab();
+      if (n.toInt() > 0)
+        alturabloque = n;
+    }
   }
   hasChangedScreen = false;
 
@@ -5305,101 +5727,99 @@ void RelojDeNumeros(unsigned long mElapsed)
   String RAnio = String(anio);
   String TempCPU = String(mineria.temp.c_str());
   if (hasChangedScreen)
-    tft.pushImage(0, 0, initWidth, initHeight, ImagenM8AX);
-  printPoolData();
-  refresca++;
-  if (refresca > 0)
   {
     tft.pushImage(0, 0, initWidth, initHeight, ImagenM8AX);
-    refresca = 0;
+    m8Reset(ImagenM8AX);
   }
+  printPoolData();
+  refresca = 0;
   hasChangedScreen = false;
   int wdtOffset = 190;
   Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
-  tft.setTextSize(3);
-  tft.setCursor(3, 2);
+  m8p.setTextSize(3);
+  m8p.setCursor(3, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(hRoman1);
-  tft.setCursor(133, 2);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(hRoman1);
+  m8p.setCursor(133, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(hRoman2);
-  tft.setCursor(3, 77);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(hRoman2);
+  m8p.setCursor(3, 77);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(mRoman1);
-  tft.setCursor(133, 77);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(mRoman1);
+  m8p.setCursor(133, 77);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(mRoman2);
-  tft.setCursor(3, 148);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(mRoman2);
+  m8p.setCursor(3, 148);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(sRoman1);
-  tft.setCursor(133, 148);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(sRoman1);
+  m8p.setCursor(133, 148);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(sRoman2);
-  tft.setTextSize(1);
-  tft.setCursor(250, 2);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(sRoman2);
+  m8p.setTextSize(1);
+  m8p.setCursor(250, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("d " + RDia);
-  tft.setCursor(250, 16);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("d " + RDia);
+  m8p.setCursor(250, 16);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("m " + RMes);
-  tft.setCursor(250, 30);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("m " + RMes);
+  m8p.setCursor(250, 30);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("a " + RAnio);
-  tft.setCursor(250, 44);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("a " + RAnio);
+  m8p.setCursor(250, 44);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(quediase.c_str()));
-  tft.setCursor(250, 58);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(String(quediase.c_str()));
+  m8p.setCursor(250, 58);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(mineria.currentHashRate.c_str()) + " KH/s");
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(String(mineria.currentHashRate.c_str()) + " KH/s");
   if (millonario > 0)
   {
-    tft.setCursor(250, 72);
+    m8p.setCursor(250, 72);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("ERES RICO");
+    m8p.setTextColor(colors[colorI]);
+    m8p.print("ERES RICO");
   }
   else
   {
-    tft.setCursor(250, 72);
+    m8p.setCursor(250, 72);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("NO RICO");
+    m8p.setTextColor(colors[colorI]);
+    m8p.print("NO RICO");
   }
-  tft.setCursor(250, 93);
+  m8p.setCursor(250, 93);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("V.BLOCKS");
-  tft.setCursor(260, 109);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("V.BLOCKS");
+  m8p.setCursor(260, 109);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextSize(5);
-  tft.print(millonario);
-  tft.setTextSize(1);
-  tft.setCursor(250, 153);
+  m8p.setTextColor(colors[colorI]);
+  m8p.setTextSize(5);
+  m8p.print(millonario);
+  m8p.setTextSize(1);
+  m8p.setCursor(250, 153);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("T " + TempCPU + "g");
-  tft.setTextSize(1);
-  tft.setCursor(5, 50);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("T " + TempCPU + "g");
+  m8p.setTextSize(1);
+  m8p.setCursor(5, 50);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("0 KH/s ");
-  tft.setCursor(192, 50);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("0 KH/s ");
+  m8p.setCursor(192, 50);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("400 KH/s");
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("400 KH/s");
   int grosor = 5;
   int X_INICIO = 5;                                                                // Inicio de la barra ( izquierda )
   int X_FINAL = 242;                                                               // Final de la barra ( derecha )
@@ -5410,24 +5830,22 @@ void RelojDeNumeros(unsigned long mElapsed)
     longitud_pintada = longitud_total;
   if (longitud_pintada < 0)
     longitud_pintada = 0;
-  tft.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_total + 1, grosor, TFT_BLACK);
-  tft.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_pintada, grosor, colors[colorI]);
-  tft.setCursor(5, 124);
+  m8BarraR(X_INICIO, Y_POS - (grosor / 2), longitud_total + 1, grosor, longitud_pintada, TFT_BLACK, colors[colorI]);
+  m8p.setCursor(5, 124);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("0 Horas");
-  tft.setCursor(192, 124);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("0 Horas");
+  m8p.setCursor(192, 124);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("24 Horas");
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("24 Horas");
   grosor = 5;
   X_INICIO = 4;                                                 // Inicio de la barra ( izquierda )
   X_FINAL = 242;                                                // Final de la barra ( derecha )
   Y_POS = 117;                                                  // Altura de la barra
   longitud_total = X_FINAL - X_INICIO;                          // Longitud total de la barra (238 píxeles)
   longitud_pintada = (longitud_total * segundosDelDia) / 86400; // Porcentaje de la barra según los segundos
-  tft.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_total + 1, grosor, TFT_BLACK);
-  tft.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_pintada, grosor, colors[colorI]);
+  m8BarraR(X_INICIO, Y_POS - (grosor / 2), longitud_total + 1, grosor, longitud_pintada, TFT_BLACK, colors[colorI]);
   cuentita++;
   if (cuentita == 15)
   {
@@ -5469,88 +5887,86 @@ void esp32_2432S028R_m8axScreen1(unsigned long mElapsed)
   int minutis = minuto;
   int secondis = segundo;
   if (hasChangedScreen)
-    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
-  printPoolData();
-  refresca++;
-  if (refresca > 0)
   {
     tft.fillRect(0, 0, 320, 170, TFT_BLACK);
-    refresca = 0;
+    m8Reset(nullptr); // fondo negro
   }
+  printPoolData();
+  refresca = 0;
   hasChangedScreen = false;
   int wdtOffset = 190;
   Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
   colorIndex = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   relojAnalogicoM8AX(horis, minutis, secondis);
-  tft.setCursor(4, 42);
-  tft.setTextColor(colors[colorIndex]);
-  tft.setTextSize(3);
-  tft.print(dia);
-  tft.setCursor(4, 74);
+  m8p.setCursor(4, 42);
+  m8p.setTextColor(colors[colorIndex]);
+  m8p.setTextSize(3);
+  m8p.print(dia);
+  m8p.setCursor(4, 74);
   String mesecillo = obtenerNombreMes(mes).substring(0, 3);
-  tft.print(mesecillo);
-  tft.setCursor(4, 106);
+  m8p.print(mesecillo);
+  m8p.setCursor(4, 106);
   char fechaFormateada[11];
   sprintf(fechaFormateada, "%02d/%02d/%04d", dia, mes, anio);
   std::string quediase = obtenerDiaSemana(std::string(fechaFormateada));
-  tft.print(String(quediase.c_str()));
+  m8p.print(String(quediase.c_str()));
   quediase.clear();
   quediase.shrink_to_fit();
-  tft.setCursor(4, 138);
-  tft.print(anio);
-  tft.setCursor(230, 150);
-  tft.setTextSize(2);
-  tft.print(mineria.currentHashRate);
-  tft.setCursor(250, 126);
-  tft.print("KH/s");
-  tft.setCursor(250, 37);
-  tft.print("RSSI");
-  tft.setCursor(250, 69);
-  tft.print(String(WiFi.RSSI()) + "dB");
-  tft.setCursor(240, 101);
-  tft.print(evaluarRSSI(String(WiFi.RSSI())));
+  m8p.setCursor(4, 138);
+  m8p.print(anio);
+  m8p.setCursor(230, 150);
+  m8p.setTextSize(2);
+  m8p.print(mineria.currentHashRate);
+  m8p.setCursor(250, 126);
+  m8p.print("KH/s");
+  m8p.setCursor(250, 37);
+  m8p.print("RSSI");
+  m8p.setCursor(250, 69);
+  m8p.print(String(WiFi.RSSI()) + "dB");
+  m8p.setCursor(240, 101);
+  m8p.print(evaluarRSSI(String(WiFi.RSSI())));
   if (millonario == 0)
   {
-    tft.setCursor(4, 5);
-    tft.setTextSize(1);
-    tft.print("MvIiIaX - M8AX - NR");
+    m8p.setCursor(4, 5);
+    m8p.setTextSize(1);
+    m8p.print("MvIiIaX - M8AX - NR");
   }
   else
   {
-    tft.setCursor(4, 5);
-    tft.setTextSize(1);
-    tft.print("MvIiIaX - M8AX - SR");
+    m8p.setCursor(4, 5);
+    m8p.setTextSize(1);
+    m8p.print("MvIiIaX - M8AX - SR");
   }
   if (Tresultado.first != "" && Tresultado.second != "")
   {
     Serial.println("M8AX - Ciudad: " + Tresultado.first);
     Serial.println("M8AX - Temperatura: " + Tresultado.second);
-    tft.setCursor(4, 17);
-    tft.print(quitarAcentos(Tresultado.first));
-    tft.setCursor(4, 27);
+    m8p.setCursor(4, 17);
+    m8p.print(quitarAcentos(Tresultado.first));
+    m8p.setCursor(4, 27);
     Tresultado.second.replace("°", "");
-    tft.print(Tresultado.second);
-    tft.setCursor(38, 27);
-    tft.print(textoFinal);
+    m8p.print(Tresultado.second);
+    m8p.setCursor(38, 27);
+    m8p.print(textoFinal);
   }
   else
   {
     Serial.println("M8AX - No Se Pudo Obtener La Ciudad O La Temperatura.");
-    tft.setCursor(4, 17);
-    tft.print("Quien Sabe Donde");
-    tft.setCursor(4, 27);
-    tft.print("xxC");
-    tft.setCursor(38, 27);
-    tft.print(textoFinal);
+    m8p.setCursor(4, 17);
+    m8p.print("Quien Sabe Donde");
+    m8p.setCursor(4, 27);
+    m8p.print("xxC");
+    m8p.setCursor(38, 27);
+    m8p.print(textoFinal);
     obtenerLocYTemp();
   }
-  tft.setCursor(215, 5);
-  tft.print("youtube.com/m8ax");
-  tft.setCursor(215, 15);
-  tft.print("paypal.me/m8ax/5");
+  m8p.setCursor(215, 5);
+  m8p.print("youtube.com/m8ax");
+  m8p.setCursor(215, 15);
+  m8p.print("paypal.me/m8ax/5");
   cuentita++;
-  dibujarPorcentajeLunar(61, 57, 16, porcentajeIluminado);
+  m8Luna(61, 57, 16, porcentajeIluminado);
   if (cuentita == 15)
   {
     ajustarZonaHoraria();
@@ -5563,8 +5979,7 @@ void esp32_2432S028R_m8axScreen1(unsigned long mElapsed)
   }
   int X_INICIO = 1, X_FINAL = 320, Y_POS = 1, longitud_total = X_FINAL - X_INICIO, longitud_pintada = (longitud_total * segundosDelDia) / 86400;
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKCYAN);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorIndex]);
+  m8Barra3(X_INICIO, Y_POS, longitud_total, longitud_pintada, TFT_DARKCYAN, colors[colorIndex]);
   manejandoLeds(mineria.currentHashRate.toFloat());
 #ifdef DEBUG_MEMORY
   // Print heap
@@ -5572,52 +5987,98 @@ void esp32_2432S028R_m8axScreen1(unsigned long mElapsed)
 #endif
 }
 
+#define M8_EN_HASH(px, py) ((px) >= 30 && (py) >= 60 && (py) < 117)
+static char m8HashPrev[8] = "";
+
 void tDisplay_m8axScreen4(unsigned long mElapsed)
 {
   mineria = getMiningData(mElapsed);
   if (hasChangedScreen)
+  {
     tft.pushImage(0, 0, initWidth, initHeight, M8AXRelojLunar);
+    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
+    m8Reset(nullptr); // fondo negro
+    m8HashPrev[0] = 0;
+  }
   printPoolData();
-  refresca++;
+  refresca = 0;
   hasChangedScreen = false;
   int wdtOffset = 190;
   // Print background screen
-  if (refresca > 0)
-  {
-    refresca = 0;
-    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
-  }
   Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   if (colorI % 2 == 0)
   {
-    limite = esp_random() % 15000; // Rango: 0 a 14999
+    limite = esp_random() % 10377; // Rango: 0 a 10376
   }
   else
   {
-    limite = esp_random() % 5000; // Rango: 0 a 4999
+    limite = esp_random() % 3750; // Rango: 0 a 3749
   }
-  tft.setCursor(30, 60);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextSize(7);
-  tft.print(String(mineria.currentHashRate.c_str()));
-  tft.setCursor(25, 15);
-  tft.setTextSize(3);
-  tft.print("... GRACIAS ...");
-  tft.setCursor(16, 118);
-  tft.setTextSize(2);
-  tft.print("https://youtube.com/m8ax");
-  tft.setCursor(16, 145);
-  tft.setTextSize(2);
-  tft.print("https://paypal.me/m8ax/5");
-  for (int i = 0; i < limite; i++)
+  m8p.setTextColor(colors[colorI]);
+  m8p.setCursor(25, 15);
+  m8p.setTextSize(3);
+  m8p.print("... GRACIAS ...");
+  m8p.setCursor(16, 118);
+  m8p.setTextSize(2);
+  m8p.print("https://youtube.com/m8ax");
+  m8p.setCursor(16, 145);
+  m8p.setTextSize(2);
+  m8p.print("https://paypal.me/m8ax/5");
   {
-    colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    int ancho = esp_random() % 341; // Rango: 0 a 340
-    int alto = esp_random() % 171;  // Rango: 0 a 170
-    tft.drawPixel(ancho, alto, colors[colorI]);
+    const uint32_t semNueva = esp_random() | 1;
+    // Pasada única: todos los puntos a la vez ( zona del hashrate incluida )
+    {
+      uint32_t sa = m8RuidoSem, sb = semNueva;
+      const int antes = m8RuidoLim, hasta = (limite > antes) ? limite : antes;
+      for (int i = 0; i < hasta; i++)
+      {
+        if (i < antes)
+        {
+          const uint32_t r1 = m8Xor(sa), r2 = m8Xor(sa);
+          m8Xor(sa);
+          const int px = r1 % 320, py = r2 % 171;
+          if (py < M8_ALTO)
+            tft.drawPixel(px, py, TFT_BLACK);
+        }
+        if (i < limite)
+        {
+          const uint32_t r1 = m8Xor(sb), r2 = m8Xor(sb), r3 = m8Xor(sb);
+          const int px = r1 % 320, py = r2 % 171;
+          if (py < M8_ALTO)
+            tft.drawPixel(px, py, colors[r3 % (sizeof(colors) / sizeof(colors[0]))]);
+        }
+      }
+    }
+    // Hashrate grande: sin fondo, encima de los puntos
+    char hr[8];
+    snprintf(hr, sizeof(hr), "%s", mineria.currentHashRate.c_str());
+    tft.setTextFont(1);
+    tft.setTextSize(7);
+    if (strcmp(hr, m8HashPrev) != 0)
+    {
+      // Se apagan solo los píxeles de los dígitos viejos...
+      tft.setCursor(30, 60);
+      tft.setTextColor(TFT_BLACK);
+      tft.print(m8HashPrev);
+      // ...y se devuelven los puntos nuevos que caían en esa zona ( sin sombra )
+      uint32_t sb = semNueva;
+      for (int i = 0; i < limite; i++)
+      {
+        const uint32_t r1 = m8Xor(sb), r2 = m8Xor(sb), r3 = m8Xor(sb);
+        const int px = r1 % 320, py = r2 % 171;
+        if (py < M8_ALTO && M8_EN_HASH(px, py))
+          tft.drawPixel(px, py, colors[r3 % (sizeof(colors) / sizeof(colors[0]))]);
+      }
+    }
+    tft.setCursor(30, 60);
+    tft.setTextColor(colors[colorI]);
+    tft.print(hr);
+    snprintf(m8HashPrev, sizeof(m8HashPrev), "%s", hr);
+    m8RuidoSem = semNueva;
+    m8RuidoLim = limite;
   }
   cuentita++;
   if (cuentita == 15)
@@ -5833,239 +6294,254 @@ void tDisplay_m8axScreen7(unsigned long mElapsed)
   Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
   if (hasChangedScreen)
+  {
     tft.pushImage(0, 0, initWidth, initHeight, M8AXRelojLunar);
+    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
+    m8Reset(nullptr); // fondo negro
+    m8HashPrev[0] = 0;
+  }
   printPoolData();
-  refresca++;
+  refresca = 0;
   hasChangedScreen = false;
   int wdtOffset = 190;
-  if (refresca > 0)
-  {
-    refresca = 0;
-    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
-  }
   uint16_t colorss[] = {TFT_WHITE, TFT_YELLOW, TFT_CYAN, TFT_GREENYELLOW, TFT_LIGHTGREY, TFT_SILVER}; // Array de colores
   int colorrr = esp_random() % 6;
+  if (m8QrH != horita)
+  {
+    tft.fillRect(0, 0, 98, 98, TFT_BLACK);
+    m8QrH = horita;
+  }
   dibujaQR(String(horita), 0, 0, 98, colorss[colorrr]); // Dibuja el QR centrado en la pantalla 320x170
   colorrr = esp_random() % 6;
+  if (m8QrM != minutitos)
+  {
+    tft.fillRect(115, 0, 98, 98, TFT_BLACK);
+    m8QrM = minutitos;
+  }
   dibujaQR(String(minutitos), 115, 0, 98, colorss[colorrr]); // Dibuja el QR centrado en la pantalla 320x170
   colorrr = esp_random() % 6;
+  if (m8QrS != segundos)
+  {
+    tft.fillRect(228, 0, 92, 98, TFT_BLACK);
+    m8QrS = segundos;
+  }
   dibujaQR(String(segundos), 228, 0, 98, colorss[colorrr]); // Dibuja el QR centrado en la pantalla 320x170
-  tft.setTextSize(5);
-  tft.setCursor(87, 30);
+  m8p.setTextSize(5);
+  m8p.setCursor(87, 30);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(":");
-  tft.setCursor(202, 30);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(":");
+  m8p.setCursor(202, 30);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextColor(TFT_WHITE);
-  tft.print(":");
-  tft.setTextSize(2);
-  tft.setCursor(3, 92);
+  m8p.setTextColor(colors[colorI]);
+  m8p.setTextColor(TFT_WHITE);
+  m8p.print(":");
+  m8p.setTextSize(2);
+  m8p.setCursor(3, 92);
   int numero = random(1, 51);
   if (numero == 1)
   {
-    tft.print("Por Muchas Vueltas Que Demos, Siempre Tendremos El Culo Atras...");
+    m8p.print("Por Muchas Vueltas Que Demos, Siempre Tendremos El Culo Atras...");
   }
   else if (numero == 2)
   {
-    tft.print("El Futuro No Esta Establecido, No Hay Destino, Solo Existe El Que Nosotros Hacemos...");
+    m8p.print("El Futuro No Esta Establecido, No Hay Destino, Solo Existe El Que Nosotros Hacemos...");
   }
   else if (numero == 3)
   {
-    tft.print("Oro Digital: Minado Con Codigo, Asegurado Con Blockchain...");
+    m8p.print("Oro Digital: Minado Con Codigo, Asegurado Con Blockchain...");
   }
   else if (numero == 4)
   {
-    tft.print("Quien Controla El Dinero, Controla La Sociedad. Bitcoin Le Devuelve El Poder A La Gente.");
+    m8p.print("Quien Controla El Dinero, Controla La Sociedad. Bitcoin Le Devuelve El Poder A La Gente.");
   }
   else if (numero == 5)
   {
-    tft.print("No Confies, Verifica. La Cadena De Bloques No Miente, Pero Los Gobiernos Si.");
+    m8p.print("No Confies, Verifica. La Cadena De Bloques No Miente, Pero Los Gobiernos Si.");
   }
   else if (numero == 6)
   {
-    tft.print("El Dinero Fuerte Crea Civilizaciones Fuertes; La Inflacion Es El Impuesto De Los Tiranos.");
+    m8p.print("El Dinero Fuerte Crea Civilizaciones Fuertes; La Inflacion Es El Impuesto De Los Tiranos.");
   }
   else if (numero == 7)
   {
-    tft.print("El Oro Fue Dinero Durante Siglos, Bitcoin Lo Es En La Era Digital.");
+    m8p.print("El Oro Fue Dinero Durante Siglos, Bitcoin Lo Es En La Era Digital.");
   }
   else if (numero == 8)
   {
-    tft.print("Las Reglas Del Sistema Financiero Tradicional Benefician A Pocos; Bitcoin Cambia El Juego.");
+    m8p.print("Las Reglas Del Sistema Financiero Tradicional Benefician A Pocos; Bitcoin Cambia El Juego.");
   }
   else if (numero == 9)
   {
-    tft.print("El Tiempo Es La Moneda Mas Valiosa. Bitcoin Es La Unica Que No Se Devalua.");
+    m8p.print("El Tiempo Es La Moneda Mas Valiosa. Bitcoin Es La Unica Que No Se Devalua.");
   }
   else if (numero == 10)
   {
-    tft.print("Los Bancos Imprimen Dinero Sin Control, Bitcoin Solo 21 Millones. Haz Los Calculos.");
+    m8p.print("Los Bancos Imprimen Dinero Sin Control, Bitcoin Solo 21 Millones. Haz Los Calculos.");
   }
   else if (numero == 11)
   {
-    tft.print("Blockchain No Duerme, No Cierra, No Pide Permiso.");
+    m8p.print("Blockchain No Duerme, No Cierra, No Pide Permiso.");
   }
   else if (numero == 12)
   {
-    tft.print("Si Tu Dinero No Es Tuyo, Es Del Banco.");
+    m8p.print("Si Tu Dinero No Es Tuyo, Es Del Banco.");
   }
   else if (numero == 13)
   {
-    tft.print("Bitcoin No Se Quema, No Se Devalua, No Se Congela.");
+    m8p.print("Bitcoin No Se Quema, No Se Devalua, No Se Congela.");
   }
   else if (numero == 14)
   {
-    tft.print("Los Billeteros Pierden Llaves, Bitcoin No Pierde Valor.");
+    m8p.print("Los Billeteros Pierden Llaves, Bitcoin No Pierde Valor.");
   }
   else if (numero == 15)
   {
-    tft.print("Fiat Es Promesa, Bitcoin Es Codigo.");
+    m8p.print("Fiat Es Promesa, Bitcoin Es Codigo.");
   }
   else if (numero == 16)
   {
-    tft.print("Las Ballenas Compran En La Caida, Los Novatos Venden.");
+    m8p.print("Las Ballenas Compran En La Caida, Los Novatos Venden.");
   }
   else if (numero == 17)
   {
-    tft.print("Bitcoin Es Paciencia, No Loteria.");
+    m8p.print("Bitcoin Es Paciencia, No Loteria.");
   }
   else if (numero == 18)
   {
-    tft.print("El Precio Sube Y Baja, Pero Bitcoin Se Queda.");
+    m8p.print("El Precio Sube Y Baja, Pero Bitcoin Se Queda.");
   }
   else if (numero == 19)
   {
-    tft.print("Si No Controlas Tus Llaves, No Controlas Tu Dinero.");
+    m8p.print("Si No Controlas Tus Llaves, No Controlas Tu Dinero.");
   }
   else if (numero == 20)
   {
-    tft.print("El Dinero Bueno Expulsa Al Malo, Bitcoin Gana.");
+    m8p.print("El Dinero Bueno Expulsa Al Malo, Bitcoin Gana.");
   }
   else if (numero == 21)
   {
-    tft.print("Bitcoin No Pide Permiso, Se Usa.");
+    m8p.print("Bitcoin No Pide Permiso, Se Usa.");
   }
   else if (numero == 22)
   {
-    tft.print("Las Reglas De Bitcoin Son Claras, Las Del Banco Cambian Diario.");
+    m8p.print("Las Reglas De Bitcoin Son Claras, Las Del Banco Cambian Diario.");
   }
   else if (numero == 23)
   {
-    tft.print("Si Puedes Imprimirlo, No Es Escaso.");
+    m8p.print("Si Puedes Imprimirlo, No Es Escaso.");
   }
   else if (numero == 24)
   {
-    tft.print("Tu Banco Puede Cerrar, Tu Wallet No.");
+    m8p.print("Tu Banco Puede Cerrar, Tu Wallet No.");
   }
   else if (numero == 25)
   {
-    tft.print("El Mercado Es Volatil, Pero La Inflacion Es Segura.");
+    m8p.print("El Mercado Es Volatil, Pero La Inflacion Es Segura.");
   }
   else if (numero == 26)
   {
-    tft.print("Minar Es Convertir Electricidad En Dinero.");
+    m8p.print("Minar Es Convertir Electricidad En Dinero.");
   }
   else if (numero == 27)
   {
-    tft.print("Blockchain No Pregunta Quien Eres, Solo Si Tienes La Llave.");
+    m8p.print("Blockchain No Pregunta Quien Eres, Solo Si Tienes La Llave.");
   }
   else if (numero == 28)
   {
-    tft.print("El Futuro Financiero Es Descentralizado.");
+    m8p.print("El Futuro Financiero Es Descentralizado.");
   }
   else if (numero == 29)
   {
-    tft.print("Bitcoin No Es Anonimo, Pero Es Libre.");
+    m8p.print("Bitcoin No Es Anonimo, Pero Es Libre.");
   }
   else if (numero == 30)
   {
-    tft.print("El Primer Bitcoin Que Compras Es El Mas Dificil.");
+    m8p.print("El Primer Bitcoin Que Compras Es El Mas Dificil.");
   }
   else if (numero == 31)
   {
-    tft.print("Tu Abuela No Entiende Bitcoin, Pero Tampoco Entiende SWIFT.");
+    m8p.print("Tu Abuela No Entiende Bitcoin, Pero Tampoco Entiende SWIFT.");
   }
   else if (numero == 32)
   {
-    tft.print("El Dinero Facil Se Imprime, Bitcoin Se Gana.");
+    m8p.print("El Dinero Facil Se Imprime, Bitcoin Se Gana.");
   }
   else if (numero == 33)
   {
-    tft.print("El Verdadero Hodler No Se Preocupa Por La Caida.");
+    m8p.print("El Verdadero Hodler No Se Preocupa Por La Caida.");
   }
   else if (numero == 34)
   {
-    tft.print("Bitcoin No Te Hace Rico Rapido, Pero Te Protege De Hacerte Pobre.");
+    m8p.print("Bitcoin No Te Hace Rico Rapido, Pero Te Protege De Hacerte Pobre.");
   }
   else if (numero == 35)
   {
-    tft.print("Si La Luz Se Apaga, El Efectivo No Funciona; Bitcoin Si.");
+    m8p.print("Si La Luz Se Apaga, El Efectivo No Funciona; Bitcoin Si.");
   }
   else if (numero == 36)
   {
-    tft.print("Los Bancos Se Rescatan, Los Bitcoiners Se Adaptan.");
+    m8p.print("Los Bancos Se Rescatan, Los Bitcoiners Se Adaptan.");
   }
   else if (numero == 37)
   {
-    tft.print("La Revolucion No Sera Televisada, Sera Minada.");
+    m8p.print("La Revolucion No Sera Televisada, Sera Minada.");
   }
   else if (numero == 38)
   {
-    tft.print("Bitcoin No Se Imprime, Se Descubre.");
+    m8p.print("Bitcoin No Se Imprime, Se Descubre.");
   }
   else if (numero == 39)
   {
-    tft.print("La Verdad Es Inmutable, Como La Blockchain.");
+    m8p.print("La Verdad Es Inmutable, Como La Blockchain.");
   }
   else if (numero == 40)
   {
-    tft.print("Bitcoin No Es Para Todos, Solo Para Quienes Lo Entienden.");
+    m8p.print("Bitcoin No Es Para Todos, Solo Para Quienes Lo Entienden.");
   }
   else if (numero == 41)
   {
-    tft.print("Tu Banco Te Cobra Por Guardar Tu Dinero, Bitcoin No.");
+    m8p.print("Tu Banco Te Cobra Por Guardar Tu Dinero, Bitcoin No.");
   }
   else if (numero == 42)
   {
-    tft.print("Las Transacciones Son Baratas Hasta Que El Banco Cobra Comision.");
+    m8p.print("Las Transacciones Son Baratas Hasta Que El Banco Cobra Comision.");
   }
   else if (numero == 43)
   {
-    tft.print("Bitcoin No Tiene Fronteras, Pero Los Bancos Si.");
+    m8p.print("Bitcoin No Tiene Fronteras, Pero Los Bancos Si.");
   }
   else if (numero == 44)
   {
-    tft.print("No Es Demasiado Tarde, Solo Es Mas Caro Que Ayer.");
+    m8p.print("No Es Demasiado Tarde, Solo Es Mas Caro Que Ayer.");
   }
   else if (numero == 45)
   {
-    tft.print("Bitcoin No Necesita Rescates, Solo Tiempo.");
+    m8p.print("Bitcoin No Necesita Rescates, Solo Tiempo.");
   }
   else if (numero == 46)
   {
-    tft.print("El Precio No Es Importante, La Adopcion Lo Es.");
+    m8p.print("El Precio No Es Importante, La Adopcion Lo Es.");
   }
   else if (numero == 47)
   {
-    tft.print("El Efecto Red Hace Bitcoin Mas Fuerte Cada Dia.");
+    m8p.print("El Efecto Red Hace Bitcoin Mas Fuerte Cada Dia.");
   }
   else if (numero == 48)
   {
-    tft.print("El Dinero Centralizado Es Herramienta De Control.");
+    m8p.print("El Dinero Centralizado Es Herramienta De Control.");
   }
   else if (numero == 49)
   {
-    tft.print("Bitcoin Es Un Experimento Que Funciona.");
+    m8p.print("Bitcoin Es Un Experimento Que Funciona.");
   }
   else if (numero == 50)
   {
-    tft.print("No Es Magia, Es Matematica.");
+    m8p.print("No Es Magia, Es Matematica.");
   }
-  tft.setCursor(128, 160);
-  tft.setTextSize(1);
-  tft.print(mineria.currentHashRate + " KH/s");
+  m8p.setCursor(128, 160);
+  m8p.setTextSize(1);
+  m8p.print(mineria.currentHashRate + " KH/s");
   cuentita++;
   if (cuentita == 15)
   {
@@ -6089,84 +6565,83 @@ void tDisplay_m8axScreen3(unsigned long mElapsed)
   Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
   if (hasChangedScreen)
+  {
     tft.pushImage(0, 0, initWidth, initHeight, M8AXRelojLunar);
+    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
+    m8Reset(nullptr); // fondo negro
+  }
   printPoolData();
-  refresca++;
+  refresca = 0;
   hasChangedScreen = false;
   int wdtOffset = 190;
-  if (refresca > 0)
-  {
-    refresca = 0;
-    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
-  }
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextSize(3);
-  tft.setCursor(20, 1);
-  tft.print("D");
-  tft.setCursor(20, 30);
-  tft.print("O");
-  tft.setCursor(20, 60);
-  tft.print("N");
-  tft.setCursor(20, 90);
-  tft.print("A");
-  tft.setCursor(20, 120);
-  tft.print("M");
-  tft.setCursor(20, 149);
-  tft.print("E");
-  tft.setCursor(50, 1);
-  tft.print("B");
-  tft.setCursor(50, 26);
-  tft.print("I");
-  tft.setCursor(50, 51);
-  tft.print("T");
-  tft.setCursor(50, 76);
-  tft.print("C");
-  tft.setCursor(50, 101);
-  tft.print("O");
-  tft.setCursor(50, 126);
-  tft.print("I");
-  tft.setCursor(50, 151);
-  tft.print("N");
-  tft.setCursor(242, 20);
-  tft.print("S");
-  tft.setCursor(242, 55);
-  tft.print("I");
-  tft.setCursor(242, 106);
-  tft.print("T");
-  tft.setCursor(242, 131);
-  tft.print("E");
-  tft.setCursor(272, 1);
-  tft.print("M");
-  tft.setCursor(272, 26);
-  tft.print("O");
-  tft.setCursor(272, 51);
-  tft.print("L");
-  tft.setCursor(272, 76);
-  tft.print("A");
-  tft.setCursor(272, 101);
-  tft.print(" ");
-  tft.setCursor(272, 126);
-  tft.print("M");
-  tft.setCursor(272, 151);
-  tft.print("I");
-  tft.setCursor(300, 1);
-  tft.print("T");
-  tft.setCursor(300, 26);
-  tft.print("R");
-  tft.setCursor(300, 51);
-  tft.print("A");
-  tft.setCursor(300, 76);
-  tft.print("B");
-  tft.setCursor(300, 101);
-  tft.print("A");
-  tft.setCursor(300, 126);
-  tft.print("J");
-  tft.setCursor(300, 151);
-  tft.print("O");
-  tft.setCursor(128, 160);
-  tft.setTextSize(1);
-  tft.print(mineria.currentHashRate + " KH/s");
+  m8p.setTextColor(colors[colorI]);
+  m8p.setTextSize(3);
+  m8p.setCursor(20, 1);
+  m8p.print("D");
+  m8p.setCursor(20, 30);
+  m8p.print("O");
+  m8p.setCursor(20, 60);
+  m8p.print("N");
+  m8p.setCursor(20, 90);
+  m8p.print("A");
+  m8p.setCursor(20, 120);
+  m8p.print("M");
+  m8p.setCursor(20, 149);
+  m8p.print("E");
+  m8p.setCursor(50, 1);
+  m8p.print("B");
+  m8p.setCursor(50, 26);
+  m8p.print("I");
+  m8p.setCursor(50, 51);
+  m8p.print("T");
+  m8p.setCursor(50, 76);
+  m8p.print("C");
+  m8p.setCursor(50, 101);
+  m8p.print("O");
+  m8p.setCursor(50, 126);
+  m8p.print("I");
+  m8p.setCursor(50, 151);
+  m8p.print("N");
+  m8p.setCursor(242, 20);
+  m8p.print("S");
+  m8p.setCursor(242, 55);
+  m8p.print("I");
+  m8p.setCursor(242, 106);
+  m8p.print("T");
+  m8p.setCursor(242, 131);
+  m8p.print("E");
+  m8p.setCursor(272, 1);
+  m8p.print("M");
+  m8p.setCursor(272, 26);
+  m8p.print("O");
+  m8p.setCursor(272, 51);
+  m8p.print("L");
+  m8p.setCursor(272, 76);
+  m8p.print("A");
+  m8p.setCursor(272, 101);
+  m8p.print(" ");
+  m8p.setCursor(272, 126);
+  m8p.print("M");
+  m8p.setCursor(272, 151);
+  m8p.print("I");
+  m8p.setCursor(300, 1);
+  m8p.print("T");
+  m8p.setCursor(300, 26);
+  m8p.print("R");
+  m8p.setCursor(300, 51);
+  m8p.print("A");
+  m8p.setCursor(300, 76);
+  m8p.print("B");
+  m8p.setCursor(300, 101);
+  m8p.print("A");
+  m8p.setCursor(300, 126);
+  m8p.print("J");
+  m8p.setCursor(300, 151);
+  m8p.print("O");
+  m8p.setCursor(128, 160);
+  m8p.setTextSize(1);
+  m8p.print(mineria.currentHashRate + " KH/s");
   uint16_t colorss[] = {TFT_WHITE, TFT_YELLOW, TFT_CYAN, TFT_GREENYELLOW}; // Array de colores
   int colorrr = esp_random() % 4;
   dibujaQR(btcm8, (320 - 150) / 2, (170 - 150) / 2, 150, colorss[colorrr]); // Dibuja el QR centrado en la pantalla 320x170
@@ -6206,138 +6681,135 @@ void tDisplay_m8axScreenMegaNerd(unsigned long mElapsed)
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
-  printPoolData();
-  refresca++;
-  if (refresca > 0)
+  if (hasChangedScreen)
   {
     tft.pushImage(0, 0, initWidth, initHeight, M8AXRelojLunar);
-    refresca = 0;
+    m8Reset(M8AXRelojLunar);
   }
+  printPoolData();
+  refresca = 0;
   hasChangedScreen = false;
   int wdtOffset = 190;
   const char *hashRateStr = mineria.currentHashRate.c_str(); // Obtener la cadena
   float hashRa = atof(hashRateStr);                          // Convertirla a flotante (float)
   dibujaAnalogKH(hashRa);
-  tft.setTextColor(TFT_WHITE);
-  tft.setTextSize(1);
+  m8p.setTextColor(TFT_WHITE);
+  m8p.setTextSize(1);
   uint32_t rndnumero2 = esp_random();
   const char *factorizacion = factorize(rndnumero2);
-  tft.setCursor(4, 154);
-  tft.print(String(rndnumero2) + " - " + (factorizacion));
+  m8p.setCursor(4, 154);
+  m8p.print(String(rndnumero2) + " - " + (factorizacion));
   Serial.println("M8AX - Factorizando Número - " + String(rndnumero2) + " - " + (factorizacion));
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setCursor(4, 144);
-  tft.setTextColor(colors[colorI]);
-  tft.print("Factorizacion Nerd");
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(2, 6);
-  tft.setTextSize(1);
+  m8p.setCursor(4, 144);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("Factorizacion Nerd");
+  m8p.setTextColor(TFT_WHITE);
+  m8p.setCursor(2, 6);
+  m8p.setTextSize(1);
   int millonario = atoi(mineria.valids.c_str());
   if (millonario == 0)
   {
-    tft.print(mineria.currentTime + " - " + String(fecha) + " - " + mineria.currentHashRate + " KH/s - " + mineria.temp + " Grados." + " NO RICO");
+    m8p.print(mineria.currentTime + " - " + String(fecha) + " - " + mineria.currentHashRate + " KH/s - " + mineria.temp + " Grados." + " NO RICO");
   }
   else
   {
-    tft.print(mineria.currentTime + " - " + String(fecha) + " - " + mineria.currentHashRate + " KH/s - " + mineria.temp + " Grados." + " SI RICO");
+    m8p.print(mineria.currentTime + " - " + String(fecha) + " - " + mineria.currentHashRate + " KH/s - " + mineria.temp + " Grados." + " SI RICO");
   }
-  tft.setCursor(4, 23);
-  tft.setTextSize(1);
-  tft.setTextColor(colors[colorI]);
-  tft.print("... DATOS NERD I ...");
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(4, 40);
-  tft.setTextColor(colors[colorI]);
-  tft.print("Hashes/Seg");
-  tft.setTextColor(TFT_WHITE);
+  m8p.setCursor(4, 23);
+  m8p.setTextSize(1);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("... DATOS NERD I ...");
+  m8p.setTextColor(TFT_WHITE);
+  m8p.setCursor(4, 40);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("Hashes/Seg");
+  m8p.setTextColor(TFT_WHITE);
   float hasheseg = hashRa * 1000;
-  tft.setCursor(4, 50);
-  tft.print((uint32_t)hasheseg);
-  tft.setCursor(4, 65);
-  tft.setTextColor(colors[colorI]);
-  tft.print("+-/Ops_Simp/Seg");
-  tft.setTextColor(TFT_WHITE);
+  m8p.setCursor(4, 50);
+  m8p.print((uint32_t)hasheseg);
+  m8p.setCursor(4, 65);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("+-/Ops_Simp/Seg");
+  m8p.setTextColor(TFT_WHITE);
   uint64_t opsseg = (uint64_t)(hashRa * 1000) * 2560;
-  tft.setCursor(4, 75);
-  tft.print((unsigned long long)opsseg);
-  tft.setCursor(4, 90);
-  tft.setTextColor(colors[colorI]);
-  tft.print("GH/Dia");
-  tft.setTextColor(TFT_WHITE);
+  m8p.setCursor(4, 75);
+  m8p.print((unsigned long long)opsseg);
+  m8p.setCursor(4, 90);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("GH/Dia");
+  m8p.setTextColor(TFT_WHITE);
   float ghdia = hashRa * 86400.0f / 1000000.0f;
-  tft.setCursor(4, 100);
+  m8p.setCursor(4, 100);
   char buffer[20];              // Buffer para almacenar el número formateado
   dtostrf(ghdia, 1, 3, buffer); // (valor, ancho mínimo, decimales, buffer)
-  tft.print(buffer);
-  tft.setCursor(4, 115);
-  tft.setTextColor(colors[colorI]);
-  tft.print("GOPS");
-  tft.setTextColor(TFT_WHITE);
+  m8p.print(buffer);
+  m8p.setCursor(4, 115);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("GOPS");
+  m8p.setTextColor(TFT_WHITE);
   float gops = ((hashRa * 1000) * 2560) / 1e9f;
-  tft.setCursor(4, 125);
-  tft.print(gops);
-  tft.setTextColor(colors[colorI]);
-  tft.setCursor(65, 115);
-  tft.print("MH/s");
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(65, 125);
+  m8p.setCursor(4, 125);
+  m8p.print(gops);
+  m8p.setTextColor(colors[colorI]);
+  m8p.setCursor(65, 115);
+  m8p.print("MH/s");
+  m8p.setTextColor(TFT_WHITE);
+  m8p.setCursor(65, 125);
   float mhss = (hashRa / 1000);
-  tft.print(mhss);
-  tft.setCursor(193, 23);
-  tft.setTextColor(colors[colorI]);
-  tft.print("... DATOS NERD II ...");
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(230, 40);
-  tft.setTextColor(colors[colorI]);
-  tft.print("MOPS");
-  tft.setTextColor(TFT_WHITE);
+  m8p.print(mhss);
+  m8p.setCursor(193, 23);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("... DATOS NERD II ...");
+  m8p.setTextColor(TFT_WHITE);
+  m8p.setCursor(230, 40);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("MOPS");
+  m8p.setTextColor(TFT_WHITE);
   float Mops = ((hashRa * 1000) * 2560) / 1000000;
-  tft.setCursor(230, 50);
+  m8p.setCursor(230, 50);
   char bufferrr[20];             // Buffer para almacenar el número formateado
   dtostrf(Mops, 8, 6, bufferrr); // (valor, ancho mínimo, decimales, buffer)
-  tft.print(bufferrr);
-  tft.setCursor(230, 65);
-  tft.setTextColor(colors[colorI]);
-  tft.print("TOPS");
-  tft.setTextColor(TFT_WHITE);
+  m8p.print(bufferrr);
+  m8p.setCursor(230, 65);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("TOPS");
+  m8p.setTextColor(TFT_WHITE);
   float Tops = ((hashRa * 1000) * 2560) / 1e12f;
-  tft.setCursor(230, 75);
+  m8p.setCursor(230, 75);
   char bufferr[20];
   dtostrf(Tops, 8, 6, bufferr);
-  tft.print(bufferr);
+  m8p.print(bufferr);
   tft.drawLine(230, 90, 310, 90, TFT_WHITE);
-  tft.setCursor(236, 95);
-  tft.setTextColor(colors[colorI]);
-  tft.print("TEMPERATURA");
-  tft.setTextSize(3);
-  tft.setCursor(246, 107);
-  tft.setTextColor(TFT_WHITE);
-  tft.print(mineria.temp);
-  tft.setTextSize(1);
-  tft.setCursor(283, 103);
-  tft.print("o");
-  tft.setCursor(208, 138);
-  tft.print("HMS");
+  m8p.setCursor(236, 95);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print("TEMPERATURA");
+  m8p.setTextSize(3);
+  m8p.setCursor(246, 107);
+  m8p.setTextColor(TFT_WHITE);
+  m8p.print(mineria.temp);
+  m8p.setTextSize(1);
+  m8p.setCursor(283, 103);
+  m8p.print("o");
+  m8p.setCursor(208, 138);
+  m8p.print("HMS");
   std::string quediase = obtenerDiaSemana(std::string(fecha));
-  tft.setCursor(153, 68);
-  tft.setTextColor(colors[colorI]);
-  tft.print(quediase.c_str());
-  tft.setTextColor(TFT_WHITE);
+  m8p.setCursor(153, 68);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(quediase.c_str());
+  m8p.setTextColor(TFT_WHITE);
   int X_INICIO = 230;                                      // Inicio de la barra ( izquierda )
   int X_FINAL = 310;                                       // Final de la barra ( derecha )
   int Y_POS = 147;                                         // Altura de la barra
   int longitud_total = X_FINAL - X_INICIO;                 // Longitud total de la barra (80 píxeles)
   int longitud_pintada = (longitud_total * segundos) / 59; // Porcentaje de la barra según los segundos
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
+  m8Barra3(X_INICIO, Y_POS, longitud_total, longitud_pintada, TFT_BLACK, TFT_WHITE);
   Y_POS = 135;
   longitud_pintada = (longitud_total * horas) / 23; // Porcentaje de la barra según las horas
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
+  m8Barra3(X_INICIO, Y_POS, longitud_total, longitud_pintada, TFT_BLACK, TFT_WHITE);
   Y_POS = 141;
   longitud_pintada = (longitud_total * minutos) / 59; // Porcentaje de la barra según los minutos
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
+  m8Barra3(X_INICIO, Y_POS, longitud_total, longitud_pintada, TFT_BLACK, TFT_WHITE);
   cuentita++;
   if (cuentita == 15)
   {
@@ -6387,13 +6859,21 @@ void esp32_2432S028R_BTCprice(unsigned long mElapsed)
   if (detectar == 0)
   {
     prebitco = preciob().c_str();
-    alturabloque = alturab().c_str();
+    {
+      String n = alturab();
+      if (n.toInt() > 0)
+        alturabloque = n;
+    }
   }
   detectar++;
   if (detectar % 60 == 0)
   {
     prebitco = preciob().c_str();
-    alturabloque = alturab().c_str();
+    {
+      String n = alturab();
+      if (n.toInt() > 0)
+        alturabloque = n;
+    }
   }
 
   char hora_formateada[9];
@@ -6456,42 +6936,40 @@ void tDisplay_granHash(unsigned long mElapsed)
   Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
   if (hasChangedScreen)
-    tft.pushImage(0, 0, initWidth, initHeight, M8AXQuote2);
-  printPoolData();
-  refresca++;
-  if (refresca > 0)
   {
     tft.pushImage(0, 0, initWidth, initHeight, M8AXQuote2);
-    refresca = 0;
+    m8Reset(M8AXQuote2);
   }
+  printPoolData();
+  refresca = 0;
   hasChangedScreen = false;
   int wdtOffset = 190;
-  tft.setFreeFont(FF24);
-  tft.setTextSize(2);
-  tft.setCursor(18, 115);
+  m8p.setFreeFont(FF24);
+  m8p.setTextSize(2);
+  m8p.setCursor(18, 115);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(mineria.currentHashRate);
-  tft.setTextFont(2);
-  tft.setTextSize(2);
-  tft.setCursor(10, 1);
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(mineria.currentHashRate);
+  m8p.setTextFont(2);
+  m8p.setTextSize(2);
+  m8p.setCursor(10, 1);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(hora_formateada) + " - " + fecha);
-  tft.setCursor(107, 138);
-  tft.print(String(prebitco));
-  tft.setTextFont(1);
-  tft.setTextSize(1);
-  tft.setCursor(1, 125);
-  tft.print("PRECIO 1 DIA");
-  tft.setCursor(210, 125);
-  tft.print("   PRECIO 1 SEMANA");
-  tft.setCursor(23, 149);
-  tft.print(variacion1dia);
-  tft.setCursor(255, 149);
-  tft.print(variacion1semana);
-  tft.setCursor(28, 125);
-  tft.print("          BARRA DE HASH/S 0-400");
+  m8p.setTextColor(colors[colorI]);
+  m8p.print(String(hora_formateada) + " - " + fecha);
+  m8p.setCursor(107, 138);
+  m8p.print(String(prebitco));
+  m8p.setTextFont(1);
+  m8p.setTextSize(1);
+  m8p.setCursor(1, 125);
+  m8p.print("PRECIO 1 DIA");
+  m8p.setCursor(210, 125);
+  m8p.print("   PRECIO 1 SEMANA");
+  m8p.setCursor(23, 149);
+  m8p.print(variacion1dia);
+  m8p.setCursor(255, 149);
+  m8p.print(variacion1semana);
+  m8p.setCursor(28, 125);
+  m8p.print("          BARRA DE HASH/S 0-400");
   cuentita++;
   if (cuentita == 15)
   {
@@ -6510,24 +6988,21 @@ void tDisplay_granHash(unsigned long mElapsed)
   int longitud_total = X_FINAL - X_INICIO;
   int longitud_pintada = (longitud_total * segundosDelDia) / 86400;
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKGREY);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorI]);
+  m8Barra3(X_INICIO, Y_POS, longitud_total, longitud_pintada, TFT_DARKGREY, colors[colorI]);
   X_INICIO = 1;
   X_FINAL = 72;
   Y_POS = 135;
   longitud_total = X_FINAL - X_INICIO;
   longitud_pintada = (longitud_total * segundo) / 59;
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKGREY);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorI]);
+  m8Barra3(X_INICIO, Y_POS, longitud_total, longitud_pintada, TFT_DARKGREY, colors[colorI]);
   X_INICIO = 10;
   X_FINAL = 308;
   Y_POS = 35;
   longitud_total = X_FINAL - X_INICIO;
   longitud_pintada = (longitud_total * (segundosDelAno / 60)) / (segundosTotalesDelAno / 60);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 7, TFT_DARKGREY);
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_pintada, 7, colors[colorI]);
+  m8BarraR(X_INICIO, Y_POS - 1, longitud_total + 1, 7, longitud_pintada, TFT_DARKGREY, colors[colorI]);
   X_INICIO = 87;
   X_FINAL = 213;
   Y_POS = 135;
@@ -6538,8 +7013,7 @@ void tDisplay_granHash(unsigned long mElapsed)
   if (longitud_pintada < 0)
     longitud_pintada = 0;
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_DARKGREY);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, colors[colorI]);
+  m8Barra3(X_INICIO, Y_POS, longitud_total, longitud_pintada, TFT_DARKGREY, colors[colorI]);
   manejandoLeds(mineria.currentHashRate.toFloat());
 #ifdef DEBUG_MEMORY
   // Print heap
@@ -7046,7 +7520,7 @@ void esp32_2432S028R_PongScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -7406,7 +7880,7 @@ void esp32_2432S028R_LifeScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -7866,7 +8340,7 @@ void esp32_2432S028R_KrakoutScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -8086,7 +8560,7 @@ void esp32_2432S028R_KrakoutScreen(unsigned long mElapsed)
  *  naranja), y en el pie los aciertos, los fallos y el porcentaje. Abajo se mantiene la
  *  barra de precios de criptos. Cada cuenta hace parpadear el LED y se vuelca por Serial.
  *
- *  Tactil igual que Pong/Life/Krakout: zona central inferior cambia el fondo, esquina
+ *  Tactil igual que Pong/Life/Krakout: zona central inferior saca el cartel "No Toques", esquina
  *  superior derecha alterna pantalla y los laterales pasan a la siguiente o a la anterior.
  *
  *  Ajustes: CIF_BUDGET_MS (tiempo maximo por cuenta), CIF_PAUSA_MS (pausa entre cuentas)
@@ -8513,7 +8987,7 @@ static bool cifTouch(unsigned long now)
   previousTouchMillis = now;
   if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
   {
-    bottomScreenBlue ^= true;
+    cartelNoToques();
     hasChangedScreen = true;
   }
   else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -8826,7 +9300,7 @@ void esp32_2432S028R_RainScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -9497,7 +9971,7 @@ void esp32_2432S028R_TetrisScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -9596,7 +10070,7 @@ void esp32_2432S028R_TetrisScreen(unsigned long mElapsed)
  *
  *   Para activarla hay que pegar este bloque antes del array tDisplayCyclicScreens[] y meter tDisplay_Primos
  *   en ese array. El táctil funciona como en el Pong: los lados cambian de pantalla, la zona de arriba a la
- *   derecha alterna el estado de la pantalla y el centro de abajo cambia la barra. Como la pantalla puede
+ *   derecha alterna el estado de la pantalla y el centro de abajo saca el cartel "No Toques". Como la pantalla puede
  *   cambiar en cualquier momento, el estado se guarda y sigue donde se quedó cuando vuelve a salir.
  *
  ****************************************************************************************************************/
@@ -10000,7 +10474,7 @@ void tDisplay_Primos(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -11838,7 +12312,7 @@ void esp32_2432S028R_AjedrezScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -12323,7 +12797,7 @@ void esp32_2432S028R_SnakeScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -13061,7 +13535,7 @@ void esp32_2432S028R_GalaxianScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -13403,7 +13877,7 @@ void esp32_2432S028R_BannerScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -13837,7 +14311,7 @@ void esp32_2432S028R_FractalScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -14223,7 +14697,7 @@ void esp32_2432S028R_GalaxiasScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -14969,7 +15443,7 @@ void esp32_2432S028R_DoomScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -16193,7 +16667,7 @@ void esp32_2432S028R_AsteroidesScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -16679,7 +17153,7 @@ void esp32_2432S028R_AtractoresScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -16881,6 +17355,7 @@ void esp32_2432S028R_monedaYdado(unsigned long mElapsed)
   // Imagen de fondo: al entrar la primera, y cada 30 segundos una al azar entre las cuatro
   static uint8_t fondoDado = 0;
   static int ultCambio = -1;
+  bool repintaFondo = hasChangedScreen; // el fondo solo se pinta al entrar y cuando toca cambiarlo ( cada 30 s )
   if (hasChangedScreen)
     fondoDado = 0;
   if (segundo % 30 == 0)
@@ -16889,25 +17364,32 @@ void esp32_2432S028R_monedaYdado(unsigned long mElapsed)
     {
       fondoDado = esp_random() % 4;
       ultCambio = segundo;
+      repintaFondo = true;
     }
   }
   else
     ultCambio = -1;
 
+  const uint16_t *imgDado;
   switch (fondoDado)
   {
   case 0:
-    tft.pushImage(0, 0, initWidth, initHeight, ImagenM8AX);
+    imgDado = ImagenM8AX;
     break;
   case 1:
-    tft.pushImage(0, 0, initWidth, initHeight, M8AXRelojLunar);
+    imgDado = M8AXRelojLunar;
     break;
   case 2:
-    tft.pushImage(0, 0, initWidth, initHeight, M8AXQuote1);
+    imgDado = M8AXQuote1;
     break;
   default:
-    tft.pushImage(0, 0, initWidth, initHeight, M8AXQuote2);
+    imgDado = M8AXQuote2;
     break;
+  }
+  if (repintaFondo)
+  {
+    tft.pushImage(0, 0, initWidth, initHeight, imgDado);
+    m8Reset(imgDado);
   }
   printPoolData(); // barra de abajo, solo se repinta cuando toca
   hasChangedScreen = false;
@@ -16915,27 +17397,23 @@ void esp32_2432S028R_monedaYdado(unsigned long mElapsed)
   int dado = esp_random() % 6 + 1; // del 1 al 6
   int moneda = esp_random() % 2;   // 0 cara, 1 cruz
 
-  tft.setFreeFont(NULL);
-  tft.setTextFont(1);
-  tft.setTextColor(TFT_WHITE);
-  tft.setTextSize(1);
-  tft.setCursor(108, 88);
-  tft.print("DADO - ");
-  tft.print(dado);
-  tft.setCursor(108, 99);
-  tft.print("MONEDA - ");
-  tft.print(moneda == 0 ? "CARA" : "CRUZ");
-  tft.setCursor(108, 110);
-  tft.print(horaStr);
-  tft.setCursor(108, 121);
-  tft.print("TEMP - ");
-  tft.print(mineria.temp.c_str());
-  tft.print(" G");
-  tft.setTextSize(2);
-  tft.setCursor(46, 4);
-  tft.print("EL DADO Y LA MONEDA");
-  tft.setCursor(46, 27);
-  tft.print("DE LA SUERTE");
+  m8p.setFreeFont(NULL);
+  m8p.setTextFont(1);
+  m8p.setTextColor(TFT_WHITE);
+  m8p.setTextSize(1);
+  m8p.setCursor(108, 88);
+  m8p.print(String("DADO - ") + String(dado));
+  m8p.setCursor(108, 99);
+  m8p.print(String("MONEDA - ") + (moneda == 0 ? "CARA" : "CRUZ"));
+  m8p.setCursor(108, 110);
+  m8p.print(horaStr);
+  m8p.setCursor(108, 121);
+  m8p.print(String("TEMP - ") + mineria.temp.c_str() + " G");
+  m8p.setTextSize(2);
+  m8p.setCursor(46, 4);
+  m8p.print("EL DADO Y LA MONEDA");
+  m8p.setCursor(46, 27);
+  m8p.print("DE LA SUERTE");
 
   // Hashrate con un decimal para escribirlo con letras: "350.12" -> parte entera 350 y decimales 12
   String cadena = mineria.currentHashRate;
@@ -16944,26 +17422,35 @@ void esp32_2432S028R_monedaYdado(unsigned long mElapsed)
   int parteEntera = (punto < 0) ? cadena.toInt() : cadena.substring(0, punto).toInt();
   int parteDecimal = (punto < 0) ? 0 : cadena.substring(punto + 1).toInt();
 
+  if (dado != m8DadoPrev) // solo se borra el interior del dado y la letra de la moneda cuando CAMBIAN ( el contorno es siempre el mismo )
+  {
+    m8Borra(31, 56, 58, 58);
+    m8DadoPrev = dado;
+  }
+  if (moneda != m8MonedaPrev)
+  {
+    m8Borra(250 - 18, 80 - 25, 44, 58);
+    m8MonedaPrev = moneda;
+  }
   dibujarDado(dado, 60, 85);
   dibujarMoneda(moneda, 250, 80);
 
   // Hashrate en letras: fuente 2 tamaño 1 ( más pequeña ) y 2 px más arriba ( y = 130 ) para no pisar la barra de abajo ( y = 186 )
-  tft.setFreeFont(NULL);
-  tft.setTextFont(2);
-  tft.setTextColor(TFT_WHITE);
-  tft.setTextSize(1);
-  tft.setCursor(0, 130);
-  tft.print(quitarAcentos(numeroAEscrito(parteEntera, false)) + " Con ");
-  tft.print(quitarAcentos(numeroAEscrito(parteDecimal, true)) + " KH/s.");
+  m8p.setFreeFont(NULL);
+  m8p.setTextFont(2);
+  m8p.setTextColor(TFT_WHITE);
+  m8p.setTextSize(1);
+  m8p.setCursor(0, 130);
+  m8p.print(quitarAcentos(numeroAEscrito(parteEntera, false)) + " Con " + quitarAcentos(numeroAEscrito(parteDecimal, true)) + " KH/s.");
 
   // Hashrate numérico ( igual que antes )
-  tft.setTextFont(1);
-  tft.setTextSize(2);
-  tft.setCursor(115, 50);
-  tft.print(cadena);
-  tft.setCursor(114, 69);
-  tft.print(" KH/s");
-  tft.setTextSize(1);
+  m8p.setTextFont(1);
+  m8p.setTextSize(2);
+  m8p.setCursor(115, 50);
+  m8p.print(cadena);
+  m8p.setCursor(114, 69);
+  m8p.print(" KH/s");
+  m8p.setTextSize(1);
   tft.setTextDatum(TL_DATUM);
 
   cuentita++;
@@ -17555,7 +18042,7 @@ void esp32_2432S028R_DemoScreen(unsigned long mElapsed)
 
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -18923,7 +19410,7 @@ void esp32_2432S028R_FlappyHashScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -19450,7 +19937,7 @@ void esp32_2432S028R_ECGScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -20003,7 +20490,7 @@ void esp32_2432S028R_Fractal3DScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -21397,7 +21884,7 @@ void esp32_2432S028R_AstroScreen(unsigned long mElapsed)
  *
  *  Cada disco sube, se desliza y baja, y al aterrizar destella el LED con un color distinto.
  *  Arriba la hora y el hashrate, abajo los movimientos y los discos, y mas abajo se mantiene
- *  la barra de precios. Tactil igual que Pong: zona central inferior cambia el fondo,
+ *  la barra de precios. Tactil igual que Pong: zona central inferior saca el cartel "No Toques",
  *  esquina superior derecha alterna pantalla y los laterales pasan a la siguiente o a la
  *  anterior.
  *
@@ -21747,7 +22234,7 @@ void esp32_2432S028R_HanoiScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -23465,7 +23952,7 @@ void esp32_2432S028R_NemesisScreen(unsigned long mElapsed)
         bloqueAvisoActivo = false;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -24827,7 +25314,7 @@ void esp32_2432S028R_AcuarioScreen(unsigned long mElapsed)
         previousTouchMillis = now;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -26355,7 +26842,7 @@ void esp32_2432S028R_HalvingScreen(unsigned long mElapsed)
         bloqueAvisoActivo = false;
         if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
         {
-          bottomScreenBlue ^= true;
+          cartelNoToques();
           hasChangedScreen = true;
         }
         else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
@@ -26627,7 +27114,7 @@ static void liberaPantallasMem()
 
 // ---- Envío de Telegram en pantallas pesadas ----
 // Pantallas ligeras entre las que se elige al aparcar para enviar el Telegram
-static const int TG_PANTALLAS_LIGERAS[] = {44, 43, 9, 5, 12, 36}; // Gracias, QR Bitcoin, Reloj Rico/No Rico, Astronomía, Calendario, Acuario
+static const int TG_PANTALLAS_LIGERAS[] = {44, 43, 9, 5, 12, 36, 4, 25}; // Gracias, QR Bitcoin, Reloj Rico/No Rico, Astronomía, Calendario, Acuario, Estación Meteorológica, Pong
 #define TG_NUM_LIGERAS ((int)(sizeof(TG_PANTALLAS_LIGERAS) / sizeof(TG_PANTALLAS_LIGERAS[0])))
 static int tgPantallaLigera = 44;   // la elegida en cada envío
 #define TG_ESPERA_VUELTA_MS 10000UL // espera tras enviar, antes de volver a la pesada
@@ -26754,6 +27241,33 @@ void analiCadaSegundo(unsigned long frame)
   if (chMem && pantallaActual != esp32_2432S028R_AjedrezScreen)
     chMemLibera();
 
+  if (lifeBuf && pantallaActual != esp32_2432S028R_LifeScreen)
+  {
+    free(lifeBuf);
+    lifeBuf = NULL;
+    lf.age = lf.shown = lf.nx = NULL;
+  }
+
+  if (hn.lista && pantallaActual != esp32_2432S028R_HanoiScreen)
+  {
+    free(hn.lista);
+    hn.lista = NULL;
+  }
+
+  if (m45P && pantallaActual != esp32_2432S028R_HalvingScreen)
+  {
+    free(m45P);
+    free(m45C);
+    m45P = NULL;
+    m45C = NULL;
+  }
+
+  if (ntaIni && pantallaActual != esp32_2432S028R_NotasScreen)
+  {
+    free(ntaIni);
+    ntaIni = NULL;
+  }
+
   ecgMuestrea();
 
   wxHistMuestrea();
@@ -26858,6 +27372,7 @@ void analiCadaSegundo(unsigned long frame)
 
   // Que hay que hacer en este ciclo: Telegram si el bot esta configurado y/o grabar en la SD si hay tarjeta puesta.
   // La tarjeta se comprueba una sola vez por ciclo, sin montarla. Si no hay ninguna de las dos cosas no se hace nada.
+
   static long tgCicloSd = -1;
   static bool tgSdPuesta = false;
   const bool tgBotOk = (BOT_TOKEN != "NO CONFIGURADO" && CHAT_ID != "NO CONFIGURADO");
@@ -27008,7 +27523,7 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
     {
       if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
       {
-        bottomScreenBlue ^= true;
+        cartelNoToques();
         hasChangedScreen = true;
       }
       else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))

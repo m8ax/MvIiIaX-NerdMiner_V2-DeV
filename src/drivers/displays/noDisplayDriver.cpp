@@ -71,7 +71,7 @@
  *   5 - "Forma De Almacenar Valor Que No Depende De Gobiernos Ni Instituciones." – Barry Silbert, CEO De Digital Currency Group.
  *
  *
- *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2550 Líneas De Código En 12h --- ///\\\
+ *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2560 Líneas De Código En 12h --- ///\\\
  *
  *                                                     .M8AX Corp. - ¡A Minar!
  *
@@ -464,9 +464,12 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
       return std::make_pair(ciudad, temperatura);
     }
     ciudad = doc["city"].as<String>();
-    latitud = String(doc["lat"].as<float>(), 6);
-    longitud = String(doc["lon"].as<float>(), 6);
-    salidaypuesta = getSunriseSunset(latitud.toDouble(), longitud.toDouble());
+    if (!doc["lat"].isNull() && !doc["lon"].isNull())
+    {
+      latitud = String(doc["lat"].as<float>(), 6);
+      longitud = String(doc["lon"].as<float>(), 6);
+      salidaypuesta = getSunriseSunset(latitud.toDouble(), longitud.toDouble());
+    }
     Serial.println("M8AX - Obtenida Ciudad");
   }
   else
@@ -1950,12 +1953,18 @@ bool recopilaTelegram()
   return enviado;
 }
 
+static int m8axValidosPrev = -1;
+static bool m8axFiestaBloque = false;
+
 void noDisplay_NoScreen(unsigned long mElapsed)
 {
   data = getMiningData(mElapsed);
   int horas, minutos, segundos, dia, mes, anio, diaSemana;
   int temperatura = data.temp.toInt();
   int ganador = data.valids.toInt();
+  if (m8axValidosPrev >= 0 && ganador > m8axValidosPrev)
+    m8axFiestaBloque = true;
+  m8axValidosPrev = ganador;
   float hhashrate = data.currentHashRate.toFloat();
   moonData_t moon;
   const uint32_t epochLoc = m8axEpochLocal();
@@ -2014,7 +2023,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
       mintemp = temperatura;
     }
   }
-  if (ganador == 0)
+  if (!m8axFiestaBloque)
   {
     if (hhashrate > 0)
     {
@@ -2108,7 +2117,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
       Serial.printf(">>> M8AX - La CPU, No Ha Minado Por - %s\n", String(convertirTiempoNoMinando(nominando)).c_str());
     }
   }
-  if (ganador != 0)
+  if (m8axFiestaBloque)
   {
     if (cuenta % 5 == 0)
     {
@@ -2116,12 +2125,12 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     }
     fiestaLED();
   }
-  if (dia == CUMPLE_DIA && mes == CUMPLE_MES && horas >= 8 && horas < 20 && ganador == 0 && hhashrate > 0 && cuenta % 20 == 0)
+  if (dia == CUMPLE_DIA && mes == CUMPLE_MES && horas >= 8 && horas < 20 && !m8axFiestaBloque && hhashrate > 0 && cuenta % 20 == 0)
   {
     Serial.println(">>> M8AX - ¡ FELIZ CUMPLEAÑOS M8AX !");
     cumpleLED();
   }
-  if (dia == CUMPLEM_DIA && mes == CUMPLEM_MES && horas >= 8 && horas < 20 && ganador == 0 && hhashrate > 0 && cuenta % 20 == 0)
+  if (dia == CUMPLEM_DIA && mes == CUMPLEM_MES && horas >= 8 && horas < 20 && !m8axFiestaBloque && hhashrate > 0 && cuenta % 20 == 0)
   {
     Serial.println(">>> M8AX - ¡ FELIZ CUMPLEAÑOS MAMÁ !");
     cumpleLED();
@@ -2470,7 +2479,8 @@ void noDisplay_LoadingScreen(void)
       Serial.print("   "), vTaskDelay(pdMS_TO_TICKS(1500));
     }
   }
-  Serial.print("\n\n"), vTaskDelay(pdMS_TO_TICKS(500));
+  Serial.print("\n\n");
+  vTaskDelay(pdMS_TO_TICKS(500));
 }
 
 void noDisplay_SetupScreen(void)

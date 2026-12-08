@@ -134,31 +134,29 @@ bool isSha256Valid(const void *sha256)
 
 bool checkValid(unsigned char *hash, unsigned char *target)
 {
-    bool valid = true;
     unsigned char diff_target[32];
-    memcpy(diff_target, &target, 32);
-    // convert target to little endian for comparison
+    memcpy(diff_target, target, 32);
+    // convert target to little endian for comparison (same order as the hash)
     reverse_bytes(diff_target, 32);
 
-    for (uint8_t i = 31; i >= 0; i--)
+    // Comparacion de 256 bits: del byte mas significativo (31) al menos (0)
+    for (int i = 31; i >= 0; i--)
     {
-        if (hash[i] > diff_target[i])
+        if (hash[i] < diff_target[i])
         {
-            valid = false;
-            break;
-        }
-    }
-
+            // hash menor que el target -> BLOQUE VALIDO
 #ifdef DEBUG_MINING
-    if (valid)
-    {
-        Serial.print("\tValido : ");
-        for (size_t i = 0; i < 32; i++)
-            Serial.printf("%02x ", hash[i]);
-        Serial.println();
-    }
+            Serial.print("\tValido : ");
+            for (size_t k = 0; k < 32; k++)
+                Serial.printf("%02x ", hash[k]);
+            Serial.println();
 #endif
-    return valid;
+            return true;
+        }
+        if (hash[i] > diff_target[i])
+            return false; // hash mayor que el target -> no vale
+    }
+    return true; // hash igual al target -> vale
 }
 
 /**
@@ -210,25 +208,26 @@ miner_data calculateMiningData(mining_subscribe &mWorker, mining_job mJob)
 
     miner_data mMiner = init_miner_data();
 
-    // calculate target - target = (nbits[2:]+'00'*(int(nbits[:2],16) - 3)).zfill(64)
+    // calculate target from nbits (compact format): target = mantissa * 256^(exponent-3)
+    // Built directly as 32 bytes big-endian: valid for ANY exponent (3..32)
+    memset(mMiner.bytearray_target, 0, 32);
+    uint32_t nbitsVal = (uint32_t)strtoul(mJob.nbits.c_str(), NULL, 16);
+    int nbitsExp = (int)(nbitsVal >> 24);
+    uint32_t nbitsMant = nbitsVal & 0x007fffff;
+    for (int k = 0; k < 3; k++)
+    {
+        int pos = 32 - nbitsExp + k; // byte position of each mantissa byte
+        if (pos >= 0 && pos < 32)
+            mMiner.bytearray_target[pos] = (uint8_t)((nbitsMant >> (16 - 8 * k)) & 0xFF);
+    }
 
+    // only for printing the target in hex
     char target[TARGET_BUFFER_SIZE + 1];
-    memset(target, '0', TARGET_BUFFER_SIZE);
-    int zeros = (int)strtol(mJob.nbits.substring(0, 2).c_str(), 0, 16) - 3;
-    memcpy(target + zeros - 2, mJob.nbits.substring(2).c_str(), mJob.nbits.length() - 2);
+    for (int k = 0; k < 32; k++)
+        sprintf(target + 2 * k, "%02x", mMiner.bytearray_target[k]);
     target[TARGET_BUFFER_SIZE] = 0;
     Serial.print("    Destino: ");
     Serial.println(target);
-
-    // bytearray target
-    size_t size_target = to_byte_array(target, 32, mMiner.bytearray_target);
-
-    for (size_t j = 0; j < 8; j++)
-    {
-        mMiner.bytearray_target[j] ^= mMiner.bytearray_target[size_target - 1 - j];
-        mMiner.bytearray_target[size_target - 1 - j] ^= mMiner.bytearray_target[j];
-        mMiner.bytearray_target[j] ^= mMiner.bytearray_target[size_target - 1 - j];
-    }
 
     // get extranonce2 - extranonce2 = hex(random.randint(0,2**32-1))[2:].zfill(2*extranonce2_size)
     // To review

@@ -47,7 +47,7 @@
  *
  *                              PARA MÁS INFORMACIÓN LEER PDF
  *
- *                     Tmp. De Programación 32H - 13190 Líneas De Código
+ *                     Tmp. De Programación 32H - 13195 Líneas De Código
  *                     -------------------------------------------------
  *
  ********************************************************************************************/
@@ -1449,8 +1449,11 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
       return std::make_pair(ciudad, temperatura); // Devolver vacías en caso de error
     }
     ciudad = doc["city"].as<String>();
-    latitud = String(doc["lat"].as<float>(), 6);
-    longitud = String(doc["lon"].as<float>(), 6);
+    if (!doc["lat"].isNull() && !doc["lon"].isNull())
+    {
+      latitud = String(doc["lat"].as<float>(), 6);
+      longitud = String(doc["lon"].as<float>(), 6);
+    }
   }
   else
   {
@@ -5135,7 +5138,7 @@ void tDisplay_m8axScreen12(unsigned long mElapsed)
   for (int i = 0; i < limite; i++)
   {
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    int ancho = esp_random() % 341; // Rango: 0 a 340
+    int ancho = esp_random() % 321; // Rango: 0 a 320
     int alto = esp_random() % 171;  // Rango: 0 a 170
     tft.drawPixel(ancho, alto, colors[colorI]);
   }
@@ -13094,8 +13097,10 @@ void analiCadaSegundo(unsigned long frame)
     tft.setTextSize(3), tft.setCursor(0, 0);
     const char *mensaje1 = (rndnumero % 2 == 0) ? "La Esperanza Es\nLo Ultimo Que\nSe Pierde...\nLo Conseguiremos!\n\n     VAMOS !" : "Hope Is The Last\nThing To Lose, We\nWill Achieve It!\n\n    COME ON !";
     tft.println(mensaje1), tft.setTextSize(1), tft.println("");
-    tft.setTextSize(2), tft.setTextColor(TFT_WHITE);
-    tft.println("     ... By M8AX ..."), delay(3000);
+    tft.setTextSize(2);
+    tft.setTextColor(TFT_WHITE);
+    tft.println("     ... By M8AX ...");
+    delay(3000);
   }
 }
 
