@@ -28,11 +28,53 @@ nvMemory nvMem;
 
 extern SDCard SDCrd;
 
+// M8AX - Punteros a los campos del portal, para poder grabar en el momento en que se pulsa Guardar
+static WiFiManagerParameter *pPool = nullptr;
+static WiFiManagerParameter *pPort = nullptr;
+static WiFiManagerParameter *pPass = nullptr;
+static WiFiManagerParameter *pWallet = nullptr;
+static WiFiManagerParameter *pBot = nullptr;
+static WiFiManagerParameter *pChan = nullptr;
+static WiFiManagerParameter *pZone = nullptr;
+static WiFiManagerParameter *pStats = nullptr;
+#if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
+static WiFiManagerParameter *pInvert = nullptr;
+static WiFiManagerParameter *pBright = nullptr;
+#endif
+
+// M8AX - Copia los campos del portal a Settings y los graba YA en la memoria flash
+static void grabarDesdePortal()
+{
+    if (!pPool || !pPort || !pPass || !pWallet || !pBot || !pChan || !pZone || !pStats)
+        return; // Los campos ya no existen, no hacemos nada
+
+    Settings.PoolAddress = pPool->getValue();
+    Settings.PoolPort = atoi(pPort->getValue());
+    strlcpy(Settings.PoolPassword, pPass->getValue(), sizeof(Settings.PoolPassword));
+    strlcpy(Settings.BtcWallet, pWallet->getValue(), sizeof(Settings.BtcWallet));
+    strlcpy(Settings.botTelegram, pBot->getValue(), sizeof(Settings.botTelegram));
+    strlcpy(Settings.ChanelIDTelegram, pChan->getValue(), sizeof(Settings.ChanelIDTelegram));
+    Settings.Timezone = atoi(pZone->getValue());
+    Settings.saveStats = (strncmp(pStats->getValue(), "T", 1) == 0);
+#if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
+    if (pInvert)
+        Settings.invertColors = (strncmp(pInvert->getValue(), "T", 1) == 0);
+    if (pBright)
+        Settings.Brightness = atoi(pBright->getValue());
+#endif
+
+    if (nvMem.saveConfig(&Settings))
+        Serial.println("Configuración Grabada En La Memoria Flash");
+    else
+        Serial.println("ERROR - No Se Pudo Grabar La Configuración En La Memoria Flash");
+}
+
 void saveConfigCallback()
 // Callback notifying us of the need to save configuration
 {
     Serial.println("Guardando La Configuración...");
     shouldSaveConfig = true;
+    grabarDesdePortal(); // M8AX - Se graba en el momento, sin esperar a que termine el portal
     // wm.setConfigPortalBlocking(false);
 }
 
@@ -131,7 +173,7 @@ void init_WifiManager()
     wm.setConnectTimeout(40);          // how long to try to connect for before continuing
     wm.setConfigPortalTimeout(180);    // auto close configportal after n seconds
     // wm.setCaptivePortalEnable(false); // disable captive portal redirection
-    // wm.setAPClientCheck(true); // avoid timeout if client connected to softap
+    wm.setAPClientCheck(true); // avoid timeout if client connected to softap
     // wm.setTimeout(120);
     // wm.setConfigPortalTimeout(120); //seconds
 
@@ -181,6 +223,14 @@ void init_WifiManager()
     wm.addParameter(&time_text_box_num);
     wm.addParameter(&features_html);
     wm.addParameter(&save_stats_to_nvs);
+    pPool = &pool_text_box;
+    pPort = &port_text_box_num;
+    pPass = &password_text_box;
+    pWallet = &addr_text_box;
+    pBot = &addr_text_box1;
+    pChan = &addr_text_box2;
+    pZone = &time_text_box_num;
+    pStats = &save_stats_to_nvs;
 #if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
     char checkboxParams2[24] = "type=\"checkbox\"";
     if (Settings.invertColors)
@@ -189,13 +239,15 @@ void init_WifiManager()
     }
     WiFiManagerParameter invertColors("inverColors", "Invertir Colores De La Pantalla, ( Si Los Colores Lucen Extraños )<br>", "T", 2, checkboxParams2, WFM_LABEL_AFTER);
     wm.addParameter(&invertColors);
+    pInvert = &invertColors;
 #endif
 #if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
-    char brightnessConvValue[2];
+    char brightnessConvValue[6];
     sprintf(brightnessConvValue, "%d", Settings.Brightness);
     // Text box (Number) - 3 characters maximum
     WiFiManagerParameter brightness_text_box_num("Brightness", "Brillo De Fondo De La Pantalla, ( 0 A 255 )", brightnessConvValue, 3);
     wm.addParameter(&brightness_text_box_num);
+    pBright = &brightness_text_box_num;
 #endif
 
     Serial.println("\n¡ Todo Hecho !\n");
@@ -312,18 +364,18 @@ void init_WifiManager()
 
         // Convert the number value
         Settings.Timezone = atoi(time_text_box_num.getValue());
-        Serial.print("ZonaHoraria Desde UTC: ");
+        Serial.print("Zona Horaria Desde UTC: ");
         Serial.println(Settings.Timezone);
 
 #if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
         Settings.invertColors = (strncmp(invertColors.getValue(), "T", 1) == 0);
-        Serial.print("Invert Colors: ");
+        Serial.print("Colores Invertidos: ");
         Serial.println(Settings.invertColors);
 #endif
 
 #if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
         Settings.Brightness = atoi(brightness_text_box_num.getValue());
-        Serial.print("Brightness: ");
+        Serial.print("Brillo: ");
         Serial.println(Settings.Brightness);
 #endif
     }
@@ -341,6 +393,12 @@ void init_WifiManager()
             ESP.restart();
 #endif
     }
+
+    // M8AX - Los campos del portal dejan de existir al salir de esta función
+    pPool = pPort = pPass = pWallet = pBot = pChan = pZone = pStats = nullptr;
+#if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
+    pInvert = pBright = nullptr;
+#endif
 }
 
 //----------------- MAIN PROCESS WIFI MANAGER --------------
@@ -356,7 +414,7 @@ void wifiManagerProcess()
     {
         if (newStatus == WL_CONNECTED)
         {
-            Serial.println("CONECTADO - IP Actual: " + WiFi.localIP().toString());
+            Serial.println("Conectado - IP Actual: " + WiFi.localIP().toString());
         }
         else
         {

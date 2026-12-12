@@ -6,7 +6,7 @@
  *   ------------
  *
  *   Expansión de las pantallas del NerdMinerV2 con aún más datos y mucho más "nerd"
- *   de lo que ya era xD... Optimizada Para Minar A 255 KH/s Con Pantalla.
+ *   de lo que ya era xD... Optimizada Para Minar A ~350 KH/s Con Pantalla.
  *
  *   Se añaden más funciones y datos para que puedas ver en tiempo real lo que está
  *   ocurriendo en tu minero, además de poder enviar mensajes a tu canal de telegram.
@@ -47,7 +47,7 @@
  *
  *                              PARA MÁS INFORMACIÓN LEER PDF
  *
- *                     Tmp. De Programación 32H - 13195 Líneas De Código
+ *                     Tmp. De Programación 33H - 13105 Líneas De Código
  *                     -------------------------------------------------
  *
  ********************************************************************************************/
@@ -101,6 +101,7 @@ struct moonData_t
 // Variables externas que cruzan fronteras en el código para hacer magia
 
 extern TSettings Settings;
+extern volatile uint32_t sharesRejected; // M8AX - shares rechazados por el pool ( mining.cpp )
 extern nvMemory nvMem;
 void saveStat();
 
@@ -198,7 +199,7 @@ uint16_t colors[] = {TFT_WHITE, TFT_RED, TFT_GREEN, TFT_BLUE, TFT_YELLOW, TFT_CY
 uint16_t coloris[] = {TFT_WHITE, TFT_YELLOW, TFT_CYAN, TFT_GREENYELLOW, TFT_LIGHTGREY, TFT_BLACK, TFT_ORANGE, TFT_GOLD, TFT_SILVER};
 int columna = 0, secondCounter = 0, random_number = 1, limite = 0, aciertos = 0, fallos = 0, totalci = 0, colorIndex = 0, colorI = 0;
 int mirarTiempo = 0, sumatele = 1, abortar = 0, alertatemp = 0, maxtemp = 0, mintemp = 1000, diadecambios, zonilla, colorrrr = esp_random() % 9;
-float anterBTC = 0.0, maxkh = 0.00, minkh = 1000.00, porcentaje = 0.00;
+float anterBTC = 0.0, maxkh = 0.00, minkh = 100000.00, porcentaje = 0.00;
 const char *nombrecillo;
 const char *serverName = "https://dummyjson.com/quotes/random";
 
@@ -295,7 +296,7 @@ void tDisplay_Init(void)
   }
 }
 
-// Cambiamos estado de la pantalla al pulsar el botón 1 y abortar=1, para abortar la actualiazación de la pantalla de precios de criptomonedas
+// Cambiamos estado de la pantalla al pulsar el botón 1 y abortar=1, para abortar la actualización de la pantalla de precios de criptomonedas
 
 void tDisplay_AlternateScreenState(void)
 {
@@ -314,7 +315,7 @@ void tDisplay_AlternateRotation(void)
   giroPendiente = true; // el giro lo hace la tarea que dibuja la pantalla
 }
 
-// Funcion para obtener nuestra ip pública
+// Función para obtener nuestra ip pública
 
 String getPublicIP()
 {
@@ -444,11 +445,11 @@ int obtenHoraPorIP(const String &ip)
 }
 
 /**
- * Calcula cuántos días han pasado desde que se compiló el firmware hasta la hora actual.
+ * Calcula cuántos segundos han pasado desde que se compiló el firmware hasta la hora actual.
  *
  * Obtiene la fecha y hora de compilación a partir de las macros `__DATE__` y `__TIME__`,
  * y la compara con la hora actual que da el cliente NTP (`timeClient`). Devuelve la
- * diferencia en días como `float`, con decimales (por ejemplo, 2.5 son dos días y medio).
+ * diferencia en segundos como `uint32_t`.
  *
  * Depende de que el NTP ya se haya sincronizado: si no es así, la hora actual será
  * incorrecta y el resultado saldrá negativo o absurdo.
@@ -473,8 +474,6 @@ uint32_t segundosDesdeCompilacion()
  *
  * Devuelve un puntero a un búfer estático interno de 20 bytes, por lo que el
  * resultado se sobrescribe en cada llamada y la función no es segura entre hilos.
- * Si hay más de 99 días, el campo de días ocupa más de dos dígitos y la cadena
- * se trunca al llegar al límite del búfer.
  */
 
 const char *convertirTiempo(uint32_t segundos)
@@ -659,7 +658,7 @@ void animacionInicio()
   tft.setTextSize(1);
 }
 
-// Funcion para convertir un numero entero a números romanos
+// Función para convertir un número entero a números romanos
 
 String convertirARomanos(int num)
 {
@@ -684,7 +683,7 @@ String convertirARomanos(int num)
   return result;
 }
 
-// Funcion para obtener el día de la semana, Lun Mar Mie...
+// Función para obtener el día de la semana, Lun Mar Mie...
 
 std::string obtenerDiaSemana(const std::string &fecha)
 {
@@ -821,6 +820,7 @@ static inline void cifras_candidate(CifrasCtx &c, int value, int steps)
 // Parámetros:
 // - c     : Contexto de la búsqueda.
 // - vals  : Lista de números disponibles en este nivel.
+// - ids   : De qué paso sale cada número.
 // - n     : Cuántos números hay en la lista.
 // - depth : Profundidad actual ( cuántas operaciones llevo hechas ).
 
@@ -1049,7 +1049,7 @@ void generate_random_numbers(int numbers[], int size, int min, int max)
 // La función descompone el número en factores primos y sus respectivos exponentes.
 // Los factores y exponentes se almacenan en dos arreglos: 'factors[]' y 'exponents[]'.
 // La cadena de caracteres 'result' contiene la representación de la factorización
-// en el formato: "factor1^exponente1 * factor2^exponente2 ..."
+// en el formato: "factor1eExp1 * factor2eExp2 ..." ( la 'e' hace de potencia: 2e3 = 2^3 )
 // Si el número es primo, la cadena resultante también incluirá "( PRIMO )" al final.
 
 const char *factorize(uint32_t number)
@@ -1132,8 +1132,7 @@ const char *factorize(uint32_t number)
   return result;
 }
 
-// Función que envía un texto que contiene estadísticas de minería a tu canal de telegram
-// Codifica un byte para URL ( igual que urlEncode, el espacio sale como + ): escribe 1 o 3 caracteres en o
+// Codifica un byte para URL ( igual que urlEncode, el espacio sale como + ): escribe 1 o 3 caracteres en el buffer 'o' y devuelve cuántos ha escrito
 
 static inline size_t tgCodifica(uint8_t c, char *o)
 {
@@ -1153,6 +1152,8 @@ static inline size_t tgCodifica(uint8_t c, char *o)
   o[2] = hexd[c & 15];
   return 3;
 }
+
+// Función que envía un texto que contiene estadísticas de minería a tu canal de telegram
 
 bool enviarMensajeATelegram(String &mensaje)
 {
@@ -1325,6 +1326,7 @@ bool recopilaTelegram()
   cadenaEnvio += "Temp. De CPU - " + mineria.temp + "° ( MAX - " + String(maxtemp) + "° | MIN - " + String(mintemp) + "° | TMP>70° - " + String(alertatemp) + " )\n";
   cadenaEnvio += "Plantillas De Bloque - " + mineria.templates + "\n";
   cadenaEnvio += "Shares Enviados A La Pool - " + mineria.completedShares + "\n";
+  cadenaEnvio += "Shares Rechazados ( NO SON ERRORES ) - " + String((unsigned)sharesRejected) + "\n";
   cadenaEnvio += "Mejor Dificultad Alcanzada - " + mineria.bestDiff + "\n";
   cadenaEnvio += "Dificultad De La Red - " + monedilla.netwrokDifficulty + "\n";
   cadenaEnvio += "Cómputo Total - " + mineria.totalKHashes + " KH - ( " + String(atof(mineria.totalKHashes.c_str()) / 1000, 3) + " MH )\n";
@@ -1367,6 +1369,33 @@ bool recopilaTelegram()
   return enviado;
 }
 
+// M8AX - Anti parpadeo: se compone todo en el sprite y se vuelca a la pantalla de una sola vez
+static void m8axLienzo()
+{
+  background.setViewport(0, 0, tft.width(), tft.height()); // mismo ajuste de línea que en la pantalla
+  background.setTextFont(1);
+  background.setTextSize(1);
+  background.setTextDatum(TL_DATUM);
+}
+
+static void m8axVuelca()
+{
+  background.resetViewport();
+  background.pushSprite(0, 0);
+}
+
+static void m8axPonFondo(uint8_t n)
+{
+  if (n == 2)
+    background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
+  else if (n == 3)
+    background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
+  else if (n == 4)
+    background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
+  else
+    background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
+}
+
 // Función para imprimir datos en pantalla en formato texto plano, todo seguido con información
 // Se añaden todos los datos disponibles para mostrar + RSSI de la red WiFi
 
@@ -1397,7 +1426,7 @@ void datosPantallaTextoPlano()
   long int hechos = 210000 - telrb.toInt();
   cadenaEnvio2 += ". Bloques Minados Post-Halving - " + String(hechos);
   char buffer[20];
-  dtostrf((hechos * 100.0) / 210000.0, 0, 3, buffer); // Convierte float a string con 5 decimales
+  dtostrf((hechos * 100.0) / 210000.0, 0, 3, buffer); // Convierte float a string con 3 decimales
   cadenaEnvio2 += ". % Completado Desde El Último Halving - " + String(buffer) + "%";
   cadenaEnvio2 += ". % Restante Para Próximo Halving - " + String(100.000 - round(atof(buffer) * 1000) / 1000, 3) + "%";
   if (mineria.valids.toInt() > 0)
@@ -1408,19 +1437,19 @@ void datosPantallaTextoPlano()
   {
     cadenaEnvio2 += ". ||| SIN PASTA, SIN GLORIA, A SEGUIR CON LA HISTORIA... |||";
   }
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(1, 1);
-  tft.setTextSize(2);
-  tft.print("   DATOS EN TEXTO PLANO");
-  tft.setCursor(1, 22);
-  tft.setTextSize(1);
-  tft.setTextColor(colors[colorIndex]);
-  tft.print(quitarAcentos(cadenaEnvio2));
+  background.setTextColor(TFT_WHITE);
+  background.setCursor(1, 1);
+  background.setTextSize(2);
+  background.print("   DATOS EN TEXTO PLANO");
+  background.setCursor(1, 22);
+  background.setTextSize(1);
+  background.setTextColor(colors[colorIndex]);
+  background.print(quitarAcentos(cadenaEnvio2));
   cadenaEnvio2 = "";
   cadenaEnvio2.reserve(0);
 }
 
-// Función para obterner la ciudad y la temperatura mediante la IP pública
+// Función para obtener la ciudad y la temperatura mediante la IP pública
 
 std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
 {
@@ -1538,7 +1567,7 @@ void drawGrid(void)
       if ((grid[x][y]) != (newgrid[x][y]))
       {
         if (newgrid[x][y] == 1)
-          color = 0xFFFF; // random(0xFFFF);
+          color = 0xFFFF;
         else
           color = 0;
         tft.fillRect(CELLXY * x, CELLXY * y, CELLXY, CELLXY, color);
@@ -1725,7 +1754,7 @@ String numeroAEscrito(int num, bool esDecimal = false)
 void dibujarDado(int numero, int x, int y)
 {
   // Dibuja el borde del dado
-  tft.drawRect(x - 30, y - 30, 60, 60, TFT_WHITE); // Cuadrado del dado
+  background.drawRect(x - 30, y - 30, 60, 60, TFT_WHITE); // Cuadrado del dado
 
   int r = 5; // Radio de los puntos
 
@@ -1735,42 +1764,42 @@ void dibujarDado(int numero, int x, int y)
   {
   case 1:
     // Un solo punto en el centro
-    tft.fillCircle(x, y, r, TFT_WHITE);
+    background.fillCircle(x, y, r, TFT_WHITE);
     break;
   case 2:
     // Dos puntos en esquinas opuestas
-    tft.fillCircle(x - 15, y - 15, r, TFT_WHITE);
-    tft.fillCircle(x + 15, y + 15, r, TFT_WHITE);
+    background.fillCircle(x - 15, y - 15, r, TFT_WHITE);
+    background.fillCircle(x + 15, y + 15, r, TFT_WHITE);
     break;
   case 3:
     // Tres puntos: dos en las esquinas y uno en el centro
-    tft.fillCircle(x, y, r, TFT_WHITE);
-    tft.fillCircle(x - 15, y - 15, r, TFT_WHITE);
-    tft.fillCircle(x + 15, y + 15, r, TFT_WHITE);
+    background.fillCircle(x, y, r, TFT_WHITE);
+    background.fillCircle(x - 15, y - 15, r, TFT_WHITE);
+    background.fillCircle(x + 15, y + 15, r, TFT_WHITE);
     break;
   case 4:
     // Cuatro puntos: en las esquinas
-    tft.fillCircle(x - 15, y - 15, r, TFT_WHITE);
-    tft.fillCircle(x + 15, y - 15, r, TFT_WHITE);
-    tft.fillCircle(x - 15, y + 15, r, TFT_WHITE);
-    tft.fillCircle(x + 15, y + 15, r, TFT_WHITE);
+    background.fillCircle(x - 15, y - 15, r, TFT_WHITE);
+    background.fillCircle(x + 15, y - 15, r, TFT_WHITE);
+    background.fillCircle(x - 15, y + 15, r, TFT_WHITE);
+    background.fillCircle(x + 15, y + 15, r, TFT_WHITE);
     break;
   case 5:
     // Cinco puntos: cuatro en las esquinas y uno en el centro
-    tft.fillCircle(x, y, r, TFT_WHITE);
-    tft.fillCircle(x - 15, y - 15, r, TFT_WHITE);
-    tft.fillCircle(x + 15, y - 15, r, TFT_WHITE);
-    tft.fillCircle(x - 15, y + 15, r, TFT_WHITE);
-    tft.fillCircle(x + 15, y + 15, r, TFT_WHITE);
+    background.fillCircle(x, y, r, TFT_WHITE);
+    background.fillCircle(x - 15, y - 15, r, TFT_WHITE);
+    background.fillCircle(x + 15, y - 15, r, TFT_WHITE);
+    background.fillCircle(x - 15, y + 15, r, TFT_WHITE);
+    background.fillCircle(x + 15, y + 15, r, TFT_WHITE);
     break;
   case 6:
     // Seis puntos: en filas de 3
-    tft.fillCircle(x - 15, y - 15, r, TFT_WHITE);
-    tft.fillCircle(x + 15, y - 15, r, TFT_WHITE);
-    tft.fillCircle(x - 15, y, r, TFT_WHITE);
-    tft.fillCircle(x + 15, y, r, TFT_WHITE);
-    tft.fillCircle(x - 15, y + 15, r, TFT_WHITE);
-    tft.fillCircle(x + 15, y + 15, r, TFT_WHITE);
+    background.fillCircle(x - 15, y - 15, r, TFT_WHITE);
+    background.fillCircle(x + 15, y - 15, r, TFT_WHITE);
+    background.fillCircle(x - 15, y, r, TFT_WHITE);
+    background.fillCircle(x + 15, y, r, TFT_WHITE);
+    background.fillCircle(x - 15, y + 15, r, TFT_WHITE);
+    background.fillCircle(x + 15, y + 15, r, TFT_WHITE);
     break;
   }
 }
@@ -1793,26 +1822,26 @@ void dibujarMoneda(int moneda, int x, int y)
 {
   int radio = 45; // Un tamaño más grande para la moneda
 
-  tft.drawCircle(x, y, radio, TFT_WHITE); // Dibujar la moneda
+  background.drawCircle(x, y, radio, TFT_WHITE); // Dibujar la moneda
 
   if (moneda == 0)
   {
-    tft.setTextColor(TFT_GREEN);
-    tft.setTextSize(2);
-    tft.drawCentreString("C", x, y - 20, 4); // Dibuja "C" para cara
+    background.setTextColor(TFT_GREEN);
+    background.setTextSize(2);
+    background.drawCentreString("C", x, y - 20, 4); // Dibuja "C" para cara
   }
   else
   {
-    tft.setTextColor(TFT_RED);
-    tft.setTextSize(2);
-    tft.drawCentreString("X", x, y - 20, 4); // Dibuja "X" para cruz
+    background.setTextColor(TFT_RED);
+    background.setTextSize(2);
+    background.drawCentreString("X", x, y - 20, 4); // Dibuja "X" para cruz
   }
 }
 
 /**
  * Dibuja un texto centrado en la pantalla con efecto de escritura letra por letra.
  *
- * La función calcula el ancho del texto y lo centra horizontalmente en la pantalla.
+ * La función calcula el ancho del texto y lo coloca hacia la izquierda en la pantalla.
  * Luego, dibuja cada letra una por una con un pequeño retardo para generar un efecto
  * de escritura progresiva. Cada letra se muestra con un color aleatorio.
  *
@@ -2181,7 +2210,7 @@ void M8AXTicker4()
 }
 
 /**
- * Muestra una animación similar al M8AXTicker, pero con el texto "I M O D   T E C H".
+ * Muestra una animación similar al M8AXTicker, pero con el texto "E H D  -  M D D D".
  *
  * - Llena la pantalla con un fondo negro y luego selecciona un color de texto aleatorio.
  * - Muestra tres líneas de texto centradas:
@@ -2243,7 +2272,7 @@ void dibujaQR(String data, int xPos, int yPos, int qrSize, int color)
       // Si es un módulo negro, dibujarlo
       if (qrcode_getModule(&qrcode, x, y))
       {
-        tft.fillRect(xPos + x * blockSize, yPos + y * blockSize, blockSize, blockSize, color);
+        background.fillRect(xPos + x * blockSize, yPos + y * blockSize, blockSize, blockSize, color);
       }
       // Si es un módulo blanco, NO hacer nada (deja el fondo transparente)
     }
@@ -2264,8 +2293,8 @@ void dibujaAnalogKH(float khs)
   int centerX = 160;
   int centerY = 85;
   int radius = 60;
-  tft.setTextSize(1);
-  tft.drawCircle(centerX, centerY, radius, TFT_WHITE);
+  background.setTextSize(1);
+  background.drawCircle(centerX, centerY, radius, TFT_WHITE);
   for (int i = 0; i < 360; i += 15)
   {
     float angle = (i - 90) * DEG_TO_RAD;
@@ -2277,26 +2306,22 @@ void dibujaAnalogKH(float khs)
     {
       innerX = centerX + (radius - 10) * cos(angle);
       innerY = centerY + (radius - 10) * sin(angle);
-      tft.drawLine(innerX, innerY, outerX, outerY, TFT_WHITE);
     }
-    else
-    {
-      tft.drawLine(innerX, innerY, outerX, outerY, TFT_WHITE);
-    }
+    background.drawLine(innerX, innerY, outerX, outerY, TFT_WHITE);
     if (i % 90 == 0)
     {
-      tft.setTextColor(TFT_WHITE);
+      background.setTextColor(TFT_WHITE);
       int textX = centerX + (radius - 20) * cos(angle); // Coordenadas para el texto
       int textY = centerY + (radius - 20) * sin(angle);
-      tft.setCursor(textX - 5, textY - 5); // Ajustar el texto
+      background.setCursor(textX - 5, textY - 5); // Ajustar el texto
       if (i == 0)
-        tft.print("360"); // 12 horas -> 360 KH/s
+        background.print("360"); // 12 horas -> 360 KH/s
       else if (i == 90)
-        tft.print("90"); // 15 minutos -> 90 KH/s
+        background.print("90"); // 15 minutos -> 90 KH/s
       else if (i == 180)
-        tft.print("180"); // 30 minutos -> 180 KH/s
+        background.print("180"); // 30 minutos -> 180 KH/s
       else if (i == 270)
-        tft.print("270"); // 45 minutos -> 270 KH/s
+        background.print("270"); // 45 minutos -> 270 KH/s
     }
   }
 
@@ -2306,8 +2331,8 @@ void dibujaAnalogKH(float khs)
     return;
   }
 
-  // Mapear el valor de KH/s a un ángulo de -90 (0 KH/s) a 90 (360 KH/s)
-  float angle = map(khs, 0, 360, -90, 270); // Amplitud del reloj ajustada a 360 grados
+  // Mapear el valor de KH/s a un ángulo de -90 (0 KH/s) a 270 (360 KH/s)
+  float angle = map(constrain(khs, 0, 360), 0, 360, -90, 270); // Amplitud del reloj ajustada a 360 grados
 
   // Convertir el ángulo a radianes
   float radianes = angle * DEG_TO_RAD;
@@ -2318,13 +2343,13 @@ void dibujaAnalogKH(float khs)
 
   // Dibujar la aguja
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.drawLine(centerX, centerY, agujaX, agujaY, TFT_GREENYELLOW); // Dibuja la aguja
-  tft.setCursor(142, 96);
-  tft.setTextSize(1);
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(khs));
-  tft.setCursor(142, 105);
-  tft.print(" KH/s");
+  background.drawLine(centerX, centerY, agujaX, agujaY, TFT_GREENYELLOW); // Dibuja la aguja
+  background.setCursor(142, 96);
+  background.setTextSize(1);
+  background.setTextColor(colors[colorI]);
+  background.print(String(khs));
+  background.setCursor(142, 105);
+  background.print(" KH/s");
 }
 
 /**
@@ -2411,11 +2436,11 @@ void obtenerNoticias()
       if (itemIndex > 0)
       {
         hayNoticias = true;
-        tft.setCursor(1, 26);
-        tft.setTextSize(1);
+        background.setCursor(1, 26);
+        background.setTextSize(1);
         colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-        tft.setTextColor(colors[colorI]);
-        tft.print(quitarAcentos(cadenanoti));
+        background.setTextColor(colors[colorI]);
+        background.print(quitarAcentos(cadenanoti));
       }
       else
       {
@@ -2435,11 +2460,11 @@ void obtenerNoticias()
   if (!hayNoticias)
   {
     Serial.println("M8AX - Ningun Feed Ha Dado Noticias. :(");
-    tft.setCursor(1, 26);
-    tft.setTextSize(1);
+    background.setCursor(1, 26);
+    background.setTextSize(1);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("POR MUCHAS VUELTAS QUE DEMOS, SIEMPRE TENDREMOS EL CULO ATRAS...");
+    background.setTextColor(colors[colorI]);
+    background.print("POR MUCHAS VUELTAS QUE DEMOS, SIEMPRE TENDREMOS EL CULO ATRAS...");
   }
 }
 
@@ -2641,22 +2666,22 @@ String getQuote()
 
 void displayQuote(String quote)
 {
-  tft.setTextColor(TFT_WHITE); // Establecer color de texto
+  background.setTextColor(TFT_WHITE); // Establecer color de texto
   // Configuración de la fuente
   int numCaracteres = quote.length();
   if (numCaracteres <= 200)
   {
-    tft.setTextSize(2);
+    background.setTextSize(2);
   }
   else
   {
-    tft.setTextSize(1);
+    background.setTextSize(1);
   }
-  tft.setCursor(0, 28);
+  background.setCursor(0, 28);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.drawLine(0, 20, 320, 20, colors[colorI]); // Dibujar línea de (0, y) a (320, y)
-  tft.print(quitarAcentos(quote));
+  background.setTextColor(colors[colorI]);
+  background.drawLine(0, 20, 320, 20, colors[colorI]); // Dibujar línea de (0, y) a (320, y)
+  background.print(quitarAcentos(quote));
   quote = "";
   quote.reserve(0);
   taskYIELD();
@@ -2717,7 +2742,7 @@ void dibujarPorcentajeLunar(int centroX, int centroY, int radio, float porcentaj
   // Calculamos la posición horizontal hasta donde se debe rellenar
   int limiteX = centroX + (porcentaje / 100.0) * (2 * radio) - radio; // Punto X del límite
   // Dibujar el círculo completo con el color de fondo
-  tft.fillCircle(centroX, centroY, radio, TFT_TRANSPARENT);
+  background.fillCircle(centroX, centroY, radio, TFT_TRANSPARENT);
   // Dibujar el porcentaje iluminado horizontalmente
   for (int x = -radio; x <= radio; x++)
   { // Recorrer el ancho del círculo
@@ -2729,7 +2754,7 @@ void dibujarPorcentajeLunar(int centroX, int centroY, int radio, float porcentaj
         // Verificar si el punto está dentro del porcentaje horizontal
         if (centroX + x <= limiteX)
         {
-          tft.drawPixel(centroX + x, centroY + y, colors[colorIndex]); // Color del área iluminada
+          background.drawPixel(centroX + x, centroY + y, colors[colorIndex]); // Color del área iluminada
         }
       }
     }
@@ -2780,13 +2805,13 @@ void dibujarReloj(int horas, int minutos, int segundos, String dia, String mes, 
   String datoslunarelogrande = String(porcentajeTexto);
   // Limpia la pantalla para redibujar
   background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-  background.pushSprite(0, 0);
+  m8axLienzo();
   // Centro del reloj
   int centroX = 160;     // Centro horizontal
   int centroY = 170 / 2; // Centro vertical
   int radio = 80;        // Aumenta el radio para hacer el reloj más grande
   // Dibuja el círculo del reloj
-  tft.drawCircle(centroX, centroY, radio, colors[colorIndex]);
+  background.drawCircle(centroX, centroY, radio, colors[colorIndex]);
   // Calcula los ángulos para las manecillas
   float anguloSegundos = (segundos * 6) - 90;                         // 360° / 60 = 6° por segundo
   float anguloMinutos = (minutos * 6) - 90;                           // 360° / 60 = 6° por minuto
@@ -2794,15 +2819,15 @@ void dibujarReloj(int horas, int minutos, int segundos, String dia, String mes, 
   // Dibuja la manecilla de los segundos
   int xSegundos = centroX + radio * 0.85 * cos(radians(anguloSegundos)); // Ajusta la longitud de la manecilla
   int ySegundos = centroY + radio * 0.85 * sin(radians(anguloSegundos));
-  tft.drawLine(centroX, centroY, xSegundos, ySegundos, TFT_RED);
+  background.drawLine(centroX, centroY, xSegundos, ySegundos, TFT_RED);
   // Dibuja la manecilla de los minutos
   int xMinutos = centroX + radio * 0.75 * cos(radians(anguloMinutos)); // Manecilla de minutos más larga
   int yMinutos = centroY + radio * 0.75 * sin(radians(anguloMinutos));
-  tft.drawLine(centroX, centroY, xMinutos, yMinutos, TFT_WHITE);
+  background.drawLine(centroX, centroY, xMinutos, yMinutos, TFT_WHITE);
   // Dibuja la manecilla de las horas
   int xHoras = centroX + radio * 0.60 * cos(radians(anguloHoras)); // Manecilla de horas más corta
   int yHoras = centroY + radio * 0.60 * sin(radians(anguloHoras));
-  tft.drawLine(centroX, centroY, xHoras, yHoras, TFT_WHITE);
+  background.drawLine(centroX, centroY, xHoras, yHoras, TFT_WHITE);
   // Dibuja las marcas de las horas
   for (int i = 0; i < 12; i++)
   {
@@ -2811,63 +2836,64 @@ void dibujarReloj(int horas, int minutos, int segundos, String dia, String mes, 
     int yExterior = centroY + radio * 0.95 * sin(radians(anguloMarca));
     int xInterior = centroX + radio * 0.8 * cos(radians(anguloMarca));
     int yInterior = centroY + radio * 0.8 * sin(radians(anguloMarca));
-    tft.drawLine(xInterior, yInterior, xExterior, yExterior, colors[colorIndex]);
+    background.drawLine(xInterior, yInterior, xExterior, yExterior, colors[colorIndex]);
   }
-  tft.setCursor(4, 5);
-  tft.setTextColor(colors[colorIndex]);
-  tft.setTextSize(3);
-  tft.print(dia);
-  tft.setCursor(4, 37);
-  tft.print(mesecillo);
-  tft.setCursor(4, 69);
-  tft.print(String(quediase.c_str()));
-  tft.setCursor(4, 101);
-  tft.print(anio);
-  tft.setCursor(4, 133);
-  tft.setTextSize(2);
-  tft.print(quitarAcentos(ciudad).substring(0, 7));
-  tft.setCursor(23, 153);
+  background.setCursor(4, 5);
+  background.setTextColor(colors[colorIndex]);
+  background.setTextSize(3);
+  background.print(dia);
+  background.setCursor(4, 37);
+  background.print(mesecillo);
+  background.setCursor(4, 69);
+  background.print(String(quediase.c_str()));
+  background.setCursor(4, 101);
+  background.print(anio);
+  background.setCursor(4, 133);
+  background.setTextSize(2);
+  background.print(quitarAcentos(ciudad).substring(0, 7));
+  background.setCursor(23, 153);
   tempciudad.replace("°", "");
-  tft.print(tempciudad);
-  tft.setTextSize(1);
-  tft.setCursor(143, 115);
-  tft.print(HRate);
-  tft.setCursor(143, 125);
-  tft.print(" KH/s");
-  tft.setCursor(254, 35);
-  tft.setTextSize(2);
-  tft.print("LUNA");
-  tft.setCursor(236, 121);
-  tft.setTextSize(2);
-  tft.print(datoslunarelogrande);
-  tft.setTextSize(1);
-  tft.setCursor(143, 42);
-  tft.print("  " + tempera);
-  tft.setCursor(143, 52);
-  tft.print("Grados");
-  tft.setTextColor(TFT_DARKGREY);
-  tft.setCursor(254, 5);
-  tft.setTextSize(2);
-  tft.print("RICO");
-  tft.setCursor(230, 150);
-  tft.setTextSize(2);
-  tft.print("NoRICO");
+  background.print(tempciudad);
+  background.setTextSize(1);
+  background.setCursor(143, 115);
+  background.print(HRate);
+  background.setCursor(143, 125);
+  background.print(" KH/s");
+  background.setCursor(254, 35);
+  background.setTextSize(2);
+  background.print("LUNA");
+  background.setCursor(236, 121);
+  background.setTextSize(2);
+  background.print(datoslunarelogrande);
+  background.setTextSize(1);
+  background.setCursor(143, 42);
+  background.print("  " + tempera);
+  background.setCursor(143, 52);
+  background.print("Grados");
+  background.setTextColor(TFT_DARKGREY);
+  background.setCursor(254, 5);
+  background.setTextSize(2);
+  background.print("RICO");
+  background.setCursor(230, 150);
+  background.setTextSize(2);
+  background.print("NoRICO");
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   if (millonario == 0)
   {
-    tft.setTextColor(colors[colorI]);
-    tft.setCursor(230, 150);
-    tft.setTextSize(2);
-    tft.print("NoRICO");
+    background.setTextColor(colors[colorI]);
+    background.setCursor(230, 150);
+    background.setTextSize(2);
+    background.print("NoRICO");
   }
   else
   {
-    tft.setTextColor(colors[colorI]);
-    tft.setCursor(254, 5);
-    tft.setTextSize(2);
-    tft.print("RICO");
+    background.setTextColor(colors[colorI]);
+    background.setCursor(254, 5);
+    background.setTextSize(2);
+    background.print("RICO");
   }
   dibujarPorcentajeLunar(281, 84, 25, porcentajeIluminado);
+  m8axVuelca();
   static unsigned long ultIntentoCiudad = 0;
   if (mirarTiempo == 0 || (minutos % 10 == 0 && segundos == 0) || (ciudad == "ERROR" && millis() - ultIntentoCiudad > 60000UL))
   {
@@ -2956,7 +2982,7 @@ int calcularPrimerDia(int dia, int mes, int anio)
   int h = (q + (13 * (m + 1)) / 5 + k + k / 4 + j / 4 + 5 * j) % 7;
   // Ajuste del valor de h para alinear correctamente los días de la semana
   // La fórmula de Zeller devuelve 0 = sábado, 1 = domingo, ..., 6 = viernes
-  // Queremos que 0 sea domingo, 1 sea lunes, ..., 6 sea sábado
+  // Queremos que 0 sea lunes, 1 sea martes, ..., 6 sea domingo
   h = (h + 5) % 7;
   return h;
 }
@@ -2984,6 +3010,7 @@ int calcularPrimerDia(int dia, int mes, int anio)
 
 void mostrarCalendario(int dia, int mes, int anio, int h1, int h2, int m1, int m2)
 {
+  m8axLienzo();
   // Calcular el primer día del mes usando la función calcularPrimerDia
   int primerDia = calcularPrimerDia(1, mes, anio); // El día 1 del mes
   // Días de la semana
@@ -3005,10 +3032,10 @@ void mostrarCalendario(int dia, int mes, int anio, int h1, int h2, int m1, int m
   // Mostrar los días de la semana
   for (int i = 0; i < 7; i++)
   {
-    tft.setCursor(20 + (i * 40), 10);
-    tft.setTextColor(colors[colorIndex]);
-    tft.setTextSize(1);
-    tft.print(diasSemana[i]);
+    background.setCursor(20 + (i * 40), 10);
+    background.setTextColor(colors[colorIndex]);
+    background.setTextSize(1);
+    background.print(diasSemana[i]);
   }
   // Mostrar los días del mes
   int x = primerDia * 40;
@@ -3018,21 +3045,21 @@ void mostrarCalendario(int dia, int mes, int anio, int h1, int h2, int m1, int m
     // Posición del día en la semana, 0 = lunes ... 5 = sábado, 6 = domingo
     int diaDeLaSemana = (primerDia + i - 1) % 7;
     // Imprimir el día
-    tft.setCursor(20 + x, y);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_WHITE);
+    background.setCursor(20 + x, y);
+    background.setTextSize(1);
+    background.setTextColor(TFT_WHITE);
     if (i == dia)
     {
       // Hoy: amarillo y más grande
-      tft.setTextColor(TFT_YELLOW);
-      tft.setTextSize(2);
+      background.setTextColor(TFT_YELLOW);
+      background.setTextSize(2);
     }
     else if (diaDeLaSemana == 5 || diaDeLaSemana == 6)
     {
       // Sábado y domingo en naranja, el resto se queda en blanco
-      tft.setTextColor(TFT_ORANGE);
+      background.setTextColor(TFT_ORANGE);
     }
-    tft.print(i);
+    background.print(i);
     // Mover a la siguiente columna
     x += 40;
     // Si hemos llegado al final de la fila (7 días), pasamos a la siguiente fila
@@ -3044,25 +3071,26 @@ void mostrarCalendario(int dia, int mes, int anio, int h1, int h2, int m1, int m
   }
   // Mes y año abajo a la izquierda
   String mesecillo = String(obtenerNombreMes(mes));
-  tft.setTextColor(colors[colorIndex]);
-  tft.setTextSize(3);
-  tft.setCursor(5, 145);
-  tft.print(mesecillo + " " + String(anio));
+  background.setTextColor(colors[colorIndex]);
+  background.setTextSize(3);
+  background.setCursor(5, 145);
+  background.print(mesecillo + " " + String(anio));
   // Hora en vertical a la derecha: HH - MM, un dígito por renglón
-  tft.setCursor(290, 11);
-  tft.print(String(h1));
-  tft.setCursor(290, 41);
-  tft.print(String(h2));
-  tft.setCursor(290, 71);
-  tft.print("-");
-  tft.setCursor(290, 101);
-  tft.print(String(m1));
-  tft.setCursor(290, 131);
-  tft.print(String(m2));
+  background.setCursor(290, 11);
+  background.print(String(h1));
+  background.setCursor(290, 41);
+  background.print(String(h2));
+  background.setCursor(290, 71);
+  background.print("-");
+  background.setCursor(290, 101);
+  background.print(String(m1));
+  background.setCursor(290, 131);
+  background.print(String(m2));
   // Hashrate pequeño en la esquina de abajo a la derecha
-  tft.setCursor(280, 158);
-  tft.setTextSize(1);
-  tft.print(mineria.currentHashRate);
+  background.setCursor(280, 158);
+  background.setTextSize(1);
+  background.print(mineria.currentHashRate);
+  m8axVuelca();
 }
 
 /*
@@ -3324,6 +3352,7 @@ static moonData_t m8axFaseLuna(uint32_t ep)
        - Se selecciona aleatoriamente un nuevo valor para `colorIndex` usando `esp_random()`, el cual es un número aleatorio entre 0 y el número total de colores disponibles en el array `colors`.
        - El contador `secondCounter` se reinicia a 0.
     3. Si el valor de `secondCounter` es menor que 59, se comprueba si `colorIndex` es par o impar:
+       - Si `colorIndex` es menor que 4, se asigna el texto `"EHD-MDDD"`.
        - Si `colorIndex` es par, se asigna el texto `" - M 8 A X -"`.
        - Si `colorIndex` es impar, se asigna el texto `"- MvIiIaX -"`.
 
@@ -3444,7 +3473,7 @@ void tDisplay_MinerScreen(unsigned long mElapsed)
   // 32Bit shares
   render.setFontSize(18);
   render.drawString(data.completedShares.c_str(), 186, 74, 0xDEDB);
-  // Hores
+  // Horas
   render.setFontSize(14);
   render.rdrawString(data.timeMining.c_str(), 319, 104, 0xDEDB);
   // By M8AX
@@ -3525,28 +3554,30 @@ void tDisplay_MinerScreen(unsigned long mElapsed)
     render.setFontSize(30);
     render.setFontColor(TFT_BLACK);
     render.rdrawString(data.currentHashRate.c_str(), 128, 120, TFT_BLACK);
-    background.pushSprite(0, 0);
-    tft.setCursor(4, 160);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_WHITE);
-    tft.print("Max HR " + String(maxkh) + " Min HR " + String(minkh));
-    tft.setTextColor(TFT_ORANGE);
-    tft.setCursor(137, 8);
-    tft.print("RSSI " + String(WiFi.RSSI()));
+    m8axLienzo();
+    background.setCursor(4, 160);
+    background.setTextSize(1);
+    background.setTextColor(TFT_WHITE);
+    background.print("Max HR " + String(maxkh) + " Min HR " + String(minkh));
+    background.setTextColor(TFT_ORANGE);
+    background.setCursor(137, 8);
+    background.print("RSSI " + String(WiFi.RSSI()));
+    m8axVuelca();
   }
   else
   {
     render.setFontSize(30);
     render.setFontColor(TFT_WHITE);
     render.rdrawString(data.currentHashRate.c_str(), 128, 120, TFT_WHITE);
-    background.pushSprite(0, 0);
-    tft.setCursor(4, 160);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_WHITE);
-    tft.print("Max HR " + String(maxkh) + " Min HR " + String(minkh));
-    tft.setTextColor(TFT_WHITE);
-    tft.setCursor(137, 8);
-    tft.print("RSSI " + String(WiFi.RSSI()));
+    m8axLienzo();
+    background.setCursor(4, 160);
+    background.setTextSize(1);
+    background.setTextColor(TFT_WHITE);
+    background.print("Max HR " + String(maxkh) + " Min HR " + String(minkh));
+    background.setTextColor(TFT_WHITE);
+    background.setCursor(137, 8);
+    background.print("RSSI " + String(WiFi.RSSI()));
+    m8axVuelca();
   }
 }
 
@@ -3675,57 +3706,59 @@ void tDisplay_ClockScreen(unsigned long mElapsed)
   {
     render.setFontColor(TFT_BLACK);
     render.rdrawString(data.currentHashRate.c_str(), 94, 133, TFT_BLACK);
-    background.pushSprite(0, 0);
-    tft.setCursor(4, 123);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_WHITE);
-    tft.print("+ " + String(maxkh) + " - " + String(minkh));
-    tft.setCursor(4, 162);
-    tft.print("BTC AYER - " + subebaja);
+    m8axLienzo();
+    background.setCursor(4, 123);
+    background.setTextSize(1);
+    background.setTextColor(TFT_WHITE);
+    background.print("+ " + String(maxkh) + " - " + String(minkh));
+    background.setCursor(4, 162);
+    background.print("BTC AYER - " + subebaja);
     if (segundo % 2 == 0)
     {
-      tft.fillCircle(123, 20, 8, colors[colorIndex]);
-      tft.fillCircle(centroX, centroY, radio, TFT_BLACK);
+      background.fillCircle(123, 20, 8, colors[colorIndex]);
+      background.fillCircle(centroX, centroY, radio, TFT_BLACK);
       for (int a = 0; a <= angulo; a += 5)
       {
         float rad = a * PI / 180.0;
         int x = centroX + cos(rad) * radio;
         int y = centroY + sin(rad) * radio;
-        tft.drawLine(centroX, centroY, x, y, colors[colorIndex]);
+        background.drawLine(centroX, centroY, x, y, colors[colorIndex]);
       }
     }
     else
     {
-      tft.fillCircle(123, 20, 8, TFT_BLACK);
+      background.fillCircle(123, 20, 8, TFT_BLACK);
     }
+    m8axVuelca();
   }
   else
   {
     render.setFontColor(TFT_WHITE);
     render.rdrawString(data.currentHashRate.c_str(), 94, 133, TFT_WHITE);
-    background.pushSprite(0, 0);
-    tft.setCursor(4, 123);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_WHITE);
-    tft.print("+ " + String(maxkh) + " - " + String(minkh));
-    tft.setCursor(4, 162);
-    tft.print("BTC AYER - " + subebaja);
+    m8axLienzo();
+    background.setCursor(4, 123);
+    background.setTextSize(1);
+    background.setTextColor(TFT_WHITE);
+    background.print("+ " + String(maxkh) + " - " + String(minkh));
+    background.setCursor(4, 162);
+    background.print("BTC AYER - " + subebaja);
     if (segundo % 2 == 0)
     {
-      tft.fillCircle(123, 20, 8, colors[colorIndex]);
-      tft.fillCircle(centroX, centroY, radio, TFT_BLACK);
+      background.fillCircle(123, 20, 8, colors[colorIndex]);
+      background.fillCircle(centroX, centroY, radio, TFT_BLACK);
       for (int a = 0; a <= angulo; a += 5)
       {
         float rad = a * PI / 180.0;
         int x = centroX + cos(rad) * radio;
         int y = centroY + sin(rad) * radio;
-        tft.drawLine(centroX, centroY, x, y, colors[colorIndex]);
+        background.drawLine(centroX, centroY, x, y, colors[colorIndex]);
       }
     }
     else
     {
-      tft.fillCircle(123, 20, 8, TFT_BLACK);
+      background.fillCircle(123, 20, 8, TFT_BLACK);
     }
+    m8axVuelca();
   }
 }
 
@@ -3922,13 +3955,14 @@ void tDisplay_BTCprice(unsigned long mElapsed)
   background.drawString(textoFinalm8ax2.c_str(), 310, 76, GFXFF);
   background.drawString(textoFinalm8ax3.c_str(), 310, 95, GFXFF);
   background.drawString(textoFinalm8ax4.c_str(), 310, 111, GFXFF);
-  background.pushSprite(0, 0);
-  tft.setCursor(4, 123);
-  tft.setTextSize(1);
-  tft.setTextColor(TFT_WHITE);
-  tft.print("+ " + String(maxkh) + " - " + String(minkh));
-  tft.setCursor(4, 162);
-  tft.print("BTC AYER - " + subebaja);
+  m8axLienzo();
+  background.setCursor(4, 123);
+  background.setTextSize(1);
+  background.setTextColor(TFT_WHITE);
+  background.print("+ " + String(maxkh) + " - " + String(minkh));
+  background.setCursor(4, 162);
+  background.print("BTC AYER - " + subebaja);
+  m8axVuelca();
 }
 
 /*
@@ -4091,7 +4125,6 @@ void tDisplay_m8axScreen2(unsigned long mElapsed)
   mineria = getMiningData(mElapsed);
   incrementCounter();
   actualizarcalen = 0, actualizarc = 0, actual = 0, actuanot = 0, correccion = 0;
-  background.pushSprite(0, 0);
   background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
@@ -4113,7 +4146,6 @@ void tDisplay_m8axScreen2(unsigned long mElapsed)
   background.setTextSize(1);
   background.setTextDatum(TL_DATUM);
   background.setTextColor(colors[colorIndex]);
-  tft.setTextColor(colors[colorIndex]);
   background.drawString("TEMP", 16, 93, GFXFF);
   background.drawString(mensajericono, 80, 150, GFXFF);
   background.setTextSize(2);
@@ -4139,8 +4171,6 @@ void tDisplay_m8axScreen2(unsigned long mElapsed)
     // Generar la nueva wallet con los últimos 12 caracteres
     nueva_wallet = "xxxxxxxxxxxx" + direccion_btc.substring(direccion_btc.length() - 12);
   }
-  tft.setCursor(82, 117);
-  tft.print("WBTC " + nueva_wallet);
   background.drawString(Settings.PoolAddress + ":" + String(Settings.PoolPort), 80, 127, GFXFF);
   background.drawString("c", 62, 107, GFXFF);
   background.setTextColor(colors[colorIndex]);
@@ -4150,6 +4180,11 @@ void tDisplay_m8axScreen2(unsigned long mElapsed)
   render.setCursor(11, 128);
   render.setFontSize(14);
   render.rdrawString(data.timeMining.c_str(), 232, 92, colors[colorIndex]);
+  m8axLienzo();
+  background.setTextColor(colors[colorIndex]);
+  background.setCursor(82, 117);
+  background.print("WBTC " + nueva_wallet);
+  m8axVuelca();
 }
 
 /*
@@ -4201,7 +4236,6 @@ void tDisplay_m8axScreen3(unsigned long mElapsed)
   if (actualizarcalen % 30 == 0 || actual == 0)
   {
     background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
     mostrarCalendario(dia, mes, anio, num1, num2, num3, num4);
   }
   actualizarcalen++;
@@ -4269,10 +4303,10 @@ void tDisplay_m8axScreen4(unsigned long mElapsed)
   if (actualizarc % 30 == 0)
   {
     background.pushImage(0, 0, CreditosScreenWidth, CreditosScreenHeight, CreditosScreen);
-    background.pushSprite(0, 0);
+    m8axLienzo();
     String numerosp = generarNumerosPrimitiva();
-    tft.setTextColor(TFT_WHITE);
-    tft.setTextSize(1);
+    background.setTextColor(TFT_WHITE);
+    background.setTextSize(1);
     String primeros_tres = "";
     String ultimos_tres = "";
     int comaIndex = numerosp.indexOf(',');
@@ -4291,39 +4325,40 @@ void tDisplay_m8axScreen4(unsigned long mElapsed)
 
     // Últimos tres números
     ultimos_tres = numerosp.substring(0); // Lo que queda es la parte de los últimos tres números
-    tft.setCursor(27, 123);
-    tft.print(primeros_tres);
-    tft.setCursor(27, 134);
-    tft.print(ultimos_tres);
-    tft.setCursor(212, 4);
-    tft.setTextColor(colors[colorIndex]);
-    tft.setTextSize(2);
-    tft.print(data.currentTime.c_str());
-    tft.setTextSize(1);
-    tft.setCursor(225, 28);
-    tft.print("PUBLIC IP");
-    tft.setCursor(225, 39);
-    tft.print(getPublicIPCached());
-    tft.setCursor(225, 50);
-    tft.print("LOCAL IP");
-    tft.setCursor(225, 61);
-    tft.print(WiFi.localIP());
-    tft.setCursor(225, 72);
-    tft.print("FREE FLASH");
-    tft.setCursor(225, 83);
-    tft.println(ESP.getFreeSketchSpace());
-    tft.setCursor(225, 94);
-    tft.print("RAM TOTAL");
+    background.setCursor(27, 123);
+    background.print(primeros_tres);
+    background.setCursor(27, 134);
+    background.print(ultimos_tres);
+    background.setCursor(212, 4);
+    background.setTextColor(colors[colorIndex]);
+    background.setTextSize(2);
+    background.print(data.currentTime.c_str());
+    background.setTextSize(1);
+    background.setCursor(225, 28);
+    background.print("PUBLIC IP");
+    background.setCursor(225, 39);
+    background.print(getPublicIPCached());
+    background.setCursor(225, 50);
+    background.print("LOCAL IP");
+    background.setCursor(225, 61);
+    background.print(WiFi.localIP());
+    background.setCursor(225, 72);
+    background.print("FREE FLASH");
+    background.setCursor(225, 83);
+    background.println(ESP.getFreeSketchSpace());
+    background.setCursor(225, 94);
+    background.print("RAM TOTAL");
     unsigned long ramTotal = ESP.getHeapSize();
     unsigned long psramTotal = ESP.getPsramSize(); // Método directo para PSRAM
-    tft.setCursor(225, 105);
-    tft.print(ramTotal + psramTotal);
-    tft.setCursor(225, 116);
-    tft.print("CPU: ");
-    tft.print(getCpuFrequencyMhz());
-    tft.print(" MHz,");
-    tft.print(ESP.getChipCores());
-    tft.print("C");
+    background.setCursor(225, 105);
+    background.print(ramTotal + psramTotal);
+    background.setCursor(225, 116);
+    background.print("CPU: ");
+    background.print(getCpuFrequencyMhz());
+    background.print(" MHz,");
+    background.print(ESP.getChipCores());
+    background.print("C");
+    m8axVuelca();
   }
   actualizarc++;
 }
@@ -4442,15 +4477,17 @@ void tDisplay_m8axScreen6(unsigned long mElapsed)
   mineria = getMiningData(mElapsed);
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
-  tft.pushImage(0, 0, ImagenFinalPWidth, ImagenFinalPHeight, ImagenFinalPM8AX); // Muestra la imagen
-  tft.setTextColor(colors[colorIndex]);
-  tft.setTextSize(1);
-  tft.setCursor(64, 160);
-  tft.print(data.currentTime);
-  tft.setCursor(137, 160);
-  tft.print(data.currentHashRate + "KH/s ");
-  tft.setCursor(236, 160);
-  tft.print(data.temp + "g");
+  background.pushImage(0, 0, ImagenFinalPWidth, ImagenFinalPHeight, ImagenFinalPM8AX); // Muestra la imagen
+  m8axLienzo();
+  background.setTextColor(colors[colorIndex]);
+  background.setTextSize(1);
+  background.setCursor(64, 160);
+  background.print(data.currentTime);
+  background.setCursor(137, 160);
+  background.print(data.currentHashRate + "KH/s ");
+  background.setCursor(236, 160);
+  background.print(data.temp + "g");
+  m8axVuelca();
 }
 
 /*
@@ -4476,10 +4513,9 @@ void tDisplay_m8axScreen6(unsigned long mElapsed)
  *  9. Imprime en consola los datos de minería.
  * 10. Obtiene el día de la semana con `obtenerDiaSemana()`.
  * 11. Extrae el día, mes y año de la fecha (`dataa.currentDate`).
- * 12. Convierte la hora a formato de 12 horas si es necesario.
- * 13. Incrementa `actualizarcalen`.
- * 14. Llama a `dibujarReloj()` con la hora, fecha y datos de minería para actualizar la pantalla.
- * 15. Reinicia `actual` a 0.
+ * 12. Incrementa `actualizarcalen`.
+ * 13. Llama a `dibujarReloj()` con la hora, fecha y datos de minería para actualizar la pantalla.
+ * 14. Reinicia `actual` a 0.
  */
 
 void tDisplay_m8axScreen7(unsigned long mElapsed)
@@ -4566,44 +4602,42 @@ void tDisplay_m8axScreen8(unsigned long mElapsed)
     if (random_number == 1)
     {
       background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-      background.pushSprite(0, 0);
     }
     else if (random_number == 2)
     {
       background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-      background.pushSprite(0, 0);
     }
     else if (random_number == 3)
     {
       background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-      background.pushSprite(0, 0);
     }
     else if (random_number == 4)
     {
       background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-      background.pushSprite(0, 0);
     }
+    m8axLienzo();
     String quote = getQuote();
     displayQuote(quote);
     quote = "";
     quote.reserve(0);
-    tft.setTextColor(TFT_WHITE);
-    tft.setCursor(112, 160);
-    tft.setTextSize(1);
-    tft.print("M8AX-Frase Num-" + String(numfrases));
-    tft.setTextColor(TFT_WHITE);
-    tft.setCursor(1, 6);
-    tft.setTextSize(1);
+    background.setTextColor(TFT_WHITE);
+    background.setCursor(112, 160);
+    background.setTextSize(1);
+    background.print("M8AX-Frase Num-" + String(numfrases));
+    background.setTextColor(TFT_WHITE);
+    background.setCursor(1, 6);
+    background.setTextSize(1);
     correccion = 1;
     int millonario = atoi(data.valids.c_str());
     if (millonario == 0)
     {
-      tft.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " NO RICO");
+      background.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " NO RICO");
     }
     else
     {
-      tft.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " SI RICO");
+      background.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " SI RICO");
     }
+    m8axVuelca();
   }
   actualizarcalen++;
   actualizarc = 0;
@@ -4629,7 +4663,7 @@ void tDisplay_m8axScreen8(unsigned long mElapsed)
  *  4. Si `actualizarc` es 0, selecciona aleatoriamente una imagen de fondo (entre 4 opciones).
  *  5. Muestra la imagen seleccionada como fondo.
  *  6. Imprime en la pantalla la hora, los valores romanos de día, mes, año y temperatura, junto con el estado de la minería.
- *  7. Si el valor de `data.valids` es 1, imprime "ERES RICO", de lo contrario, imprime "NO RICO".
+ *  7. Si el valor de `data.valids` es mayor que 0, imprime "ERES RICO", de lo contrario, imprime "NO RICO".
  *  8. Muestra los valores de "V.BLOCKS" (número de bloques de minería) y la temperatura del procesador en formato romano.
  *  9. El texto se muestra con colores aleatorios seleccionados de un arreglo `colors[]`.
  *  10. Incrementa `actualizarc` y realiza actualizaciones periódicas de la pantalla.
@@ -4670,88 +4704,86 @@ void tDisplay_m8axScreen9(unsigned long mElapsed)
   if (random_number == 1)
   {
     background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 2)
   {
     background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 3)
   {
     background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 4)
   {
     background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-    background.pushSprite(0, 0);
   }
   actualizarc++;
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
-  tft.setTextSize(6);
-  tft.setCursor(3, 2);
+  m8axLienzo();
+  background.setTextSize(6);
+  background.setCursor(3, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(hRoman);
-  tft.setCursor(3, 62);
+  background.setTextColor(colors[colorI]);
+  background.print(hRoman);
+  background.setCursor(3, 62);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(mRoman);
-  tft.setCursor(3, 122);
+  background.setTextColor(colors[colorI]);
+  background.print(mRoman);
+  background.setCursor(3, 122);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(sRoman);
-  tft.setTextSize(1);
-  tft.setCursor(250, 2);
+  background.setTextColor(colors[colorI]);
+  background.print(sRoman);
+  background.setTextSize(1);
+  background.setCursor(250, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("d " + RDia);
-  tft.setCursor(250, 16);
+  background.setTextColor(colors[colorI]);
+  background.print("d " + RDia);
+  background.setCursor(250, 16);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("m " + RMes);
-  tft.setCursor(250, 30);
+  background.setTextColor(colors[colorI]);
+  background.print("m " + RMes);
+  background.setCursor(250, 30);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("a " + RAnio);
-  tft.setCursor(250, 44);
+  background.setTextColor(colors[colorI]);
+  background.print("a " + RAnio);
+  background.setCursor(250, 44);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(quediase.c_str()));
-  tft.setCursor(250, 58);
+  background.setTextColor(colors[colorI]);
+  background.print(String(quediase.c_str()));
+  background.setCursor(250, 58);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(data.currentHashRate.c_str()) + " KH/s");
+  background.setTextColor(colors[colorI]);
+  background.print(String(data.currentHashRate.c_str()) + " KH/s");
   if (millonario > 0)
   {
-    tft.setCursor(250, 72);
+    background.setCursor(250, 72);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("ERES RICO");
+    background.setTextColor(colors[colorI]);
+    background.print("ERES RICO");
   }
   else
   {
-    tft.setCursor(250, 72);
+    background.setCursor(250, 72);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("NO RICO");
+    background.setTextColor(colors[colorI]);
+    background.print("NO RICO");
   }
-  tft.setCursor(250, 93);
+  background.setCursor(250, 93);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("V.BLOCKS");
-  tft.setCursor(260, 109);
+  background.setTextColor(colors[colorI]);
+  background.print("V.BLOCKS");
+  background.setCursor(260, 109);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextSize(5);
-  tft.print(millonario);
-  tft.setTextSize(1);
-  tft.setCursor(250, 153);
+  background.setTextColor(colors[colorI]);
+  background.setTextSize(5);
+  background.print(millonario);
+  background.setTextSize(1);
+  background.setCursor(250, 153);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("T " + TempCPU + "g");
+  background.setTextColor(colors[colorI]);
+  background.print("T " + TempCPU + "g");
+  m8axVuelca();
 }
 
 /*
@@ -4773,7 +4805,7 @@ void tDisplay_m8axScreen9(unsigned long mElapsed)
  *  4. Si `actualizarc` es 0, selecciona aleatoriamente una imagen de fondo (entre 4 opciones).
  *  5. Muestra la imagen seleccionada como fondo.
  *  6. Imprime en la pantalla la hora, los valores binarios de día, mes, año y temperatura, junto con el estado de la minería.
- *  7. Si el valor de `data.valids` es 1, imprime "ERES RICO", de lo contrario, imprime "NO RICO".
+ *  7. Si el valor de `data.valids` es mayor que 0, imprime "ERES RICO", de lo contrario, imprime "NO RICO".
  *  8. Muestra los valores de "V.BLOCKS" (número de bloques de minería) y la temperatura del procesador en formato binario.
  *  9. El texto se muestra con colores aleatorios seleccionados de un arreglo `colors[]`.
  *  10. Incrementa `actualizarc` y realiza actualizaciones periódicas de la pantalla.
@@ -4814,88 +4846,86 @@ void tDisplay_m8axScreen10(unsigned long mElapsed)
   if (random_number == 1)
   {
     background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 2)
   {
     background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 3)
   {
     background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 4)
   {
     background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-    background.pushSprite(0, 0);
   }
   actualizarc++;
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
-  tft.setTextSize(6);
-  tft.setCursor(3, 2);
+  m8axLienzo();
+  background.setTextSize(6);
+  background.setCursor(3, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(hRoman);
-  tft.setCursor(3, 62);
+  background.setTextColor(colors[colorI]);
+  background.print(hRoman);
+  background.setCursor(3, 62);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(mRoman);
-  tft.setCursor(3, 122);
+  background.setTextColor(colors[colorI]);
+  background.print(mRoman);
+  background.setCursor(3, 122);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(sRoman);
-  tft.setTextSize(1);
-  tft.setCursor(240, 2);
+  background.setTextColor(colors[colorI]);
+  background.print(sRoman);
+  background.setTextSize(1);
+  background.setCursor(240, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("d " + RDia);
-  tft.setCursor(240, 16);
+  background.setTextColor(colors[colorI]);
+  background.print("d " + RDia);
+  background.setCursor(240, 16);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("m " + RMes);
-  tft.setCursor(240, 30);
+  background.setTextColor(colors[colorI]);
+  background.print("m " + RMes);
+  background.setCursor(240, 30);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("a " + RAnio);
-  tft.setCursor(240, 44);
+  background.setTextColor(colors[colorI]);
+  background.print("a " + RAnio);
+  background.setCursor(240, 44);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(quediase.c_str()));
-  tft.setCursor(240, 58);
+  background.setTextColor(colors[colorI]);
+  background.print(String(quediase.c_str()));
+  background.setCursor(240, 58);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(data.currentHashRate.c_str()) + " KH/s");
+  background.setTextColor(colors[colorI]);
+  background.print(String(data.currentHashRate.c_str()) + " KH/s");
   if (millonario > 0)
   {
-    tft.setCursor(240, 72);
+    background.setCursor(240, 72);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("ERES RICO");
+    background.setTextColor(colors[colorI]);
+    background.print("ERES RICO");
   }
   else
   {
-    tft.setCursor(240, 72);
+    background.setCursor(240, 72);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("NO RICO");
+    background.setTextColor(colors[colorI]);
+    background.print("NO RICO");
   }
-  tft.setCursor(240, 93);
+  background.setCursor(240, 93);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("V.BLOCKS");
-  tft.setCursor(250, 109);
+  background.setTextColor(colors[colorI]);
+  background.print("V.BLOCKS");
+  background.setCursor(250, 109);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextSize(5);
-  tft.print(millonario);
-  tft.setTextSize(1);
-  tft.setCursor(240, 153);
+  background.setTextColor(colors[colorI]);
+  background.setTextSize(5);
+  background.print(millonario);
+  background.setTextSize(1);
+  background.setCursor(240, 153);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("T " + TempCPU + "g");
+  background.setTextColor(colors[colorI]);
+  background.print("T " + TempCPU + "g");
+  m8axVuelca();
 }
 
 /*
@@ -4919,8 +4949,8 @@ void tDisplay_m8axScreen10(unsigned long mElapsed)
  *  5. Si `segundos % 59 == 0`, reinicia el contador de actualización de pantalla (`actualizarc`).
  *  6. Si `actualizarc` es 0, selecciona aleatoriamente una imagen de fondo (entre 4 opciones).
  *  7. Muestra la imagen seleccionada como fondo.
- *  8. Imprime en la pantalla la hora en formato Morse, junto con los valores binarios de día, mes, año y temperatura.
- *  9. Si el valor de `data.valids` es 1, imprime "ERES RICO", de lo contrario, imprime "NO RICO".
+ *  8. Imprime en la pantalla la hora en formato Morse, junto con los valores en Morse de día, mes, año y temperatura.
+ *  9. Si el valor de `data.valids` es mayor que 0, imprime "ERES RICO", de lo contrario, imprime "NO RICO".
  *  10. Muestra los valores de "V.BLOCKS" (número de bloques de minería) y la temperatura del procesador en formato Morse.
  *  11. El texto se muestra con colores aleatorios seleccionados de un arreglo `colors[]`.
  *  12. Incrementa `actualizarc` y realiza actualizaciones periódicas de la pantalla.
@@ -4966,92 +4996,90 @@ void tDisplay_m8axScreen11(unsigned long mElapsed)
   if (random_number == 1)
   {
     background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 2)
   {
     background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 3)
   {
     background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 4)
   {
     background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-    background.pushSprite(0, 0);
   }
   actualizarc++;
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
-  tft.setTextSize(3);
-  tft.setCursor(3, 0);
+  m8axLienzo();
+  background.setTextSize(3);
+  background.setCursor(3, 0);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(hRoman);
-  tft.setCursor(3, 75);
+  background.setTextColor(colors[colorI]);
+  background.print(hRoman);
+  background.setCursor(3, 75);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(mRoman);
-  tft.setCursor(3, 150);
+  background.setTextColor(colors[colorI]);
+  background.print(mRoman);
+  background.setCursor(3, 150);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(sRoman);
-  tft.setTextSize(1);
-  tft.setCursor(240, 2);
+  background.setTextColor(colors[colorI]);
+  background.print(sRoman);
+  background.setTextSize(1);
+  background.setCursor(240, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("d " + RDia);
-  tft.setCursor(240, 16);
+  background.setTextColor(colors[colorI]);
+  background.print("d " + RDia);
+  background.setCursor(240, 16);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("m " + RMes);
-  tft.setCursor(240, 30);
+  background.setTextColor(colors[colorI]);
+  background.print("m " + RMes);
+  background.setCursor(240, 30);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("a " + RAnio);
-  tft.setCursor(252, 38);
+  background.setTextColor(colors[colorI]);
+  background.print("a " + RAnio);
+  background.setCursor(252, 38);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(RAnio2);
-  tft.setCursor(240, 52);
+  background.setTextColor(colors[colorI]);
+  background.print(RAnio2);
+  background.setCursor(240, 52);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(quediase.c_str()));
-  tft.setCursor(240, 66);
+  background.setTextColor(colors[colorI]);
+  background.print(String(quediase.c_str()));
+  background.setCursor(240, 66);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(data.currentHashRate.c_str()) + " KH/s");
+  background.setTextColor(colors[colorI]);
+  background.print(String(data.currentHashRate.c_str()) + " KH/s");
   if (millonario > 0)
   {
-    tft.setCursor(240, 80);
+    background.setCursor(240, 80);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("ERES RICO");
+    background.setTextColor(colors[colorI]);
+    background.print("ERES RICO");
   }
   else
   {
-    tft.setCursor(240, 80);
+    background.setCursor(240, 80);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("NO RICO");
+    background.setTextColor(colors[colorI]);
+    background.print("NO RICO");
   }
-  tft.setCursor(240, 95);
+  background.setCursor(240, 95);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("V.BLOCKS");
-  tft.setCursor(250, 113);
+  background.setTextColor(colors[colorI]);
+  background.print("V.BLOCKS");
+  background.setCursor(250, 113);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextSize(5);
-  tft.print(millonario);
-  tft.setTextSize(1);
-  tft.setCursor(225, 155);
+  background.setTextColor(colors[colorI]);
+  background.setTextSize(5);
+  background.print(millonario);
+  background.setTextSize(1);
+  background.setCursor(225, 155);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("T " + TempCPU + "g");
+  background.setTextColor(colors[colorI]);
+  background.print("T " + TempCPU + "g");
+  m8axVuelca();
 }
 
 /*
@@ -5076,7 +5104,7 @@ void tDisplay_m8axScreen11(unsigned long mElapsed)
  *  7. Muestra un mensaje en el centro de la pantalla ("... GRACIAS ...").
  *  8. Muestra una URL debajo del mensaje principal (https://youtube.com/m8ax).
  *  9. Dibuja un patrón de píxeles aleatorios en la pantalla. Cada píxel tiene un color aleatorio de un conjunto `colors[]`,
- *      y las posiciones se generan aleatoriamente dentro de los límites de la pantalla (ancho 0 a 340, alto 0 a 170).
+ *      y las posiciones se generan aleatoriamente dentro de los límites de la pantalla (ancho 0 a 320, alto 0 a 170).
  *  10. Reinicia varias variables (`actualizarcalen`, `actualizarc`, `actual`, `actuanot`, `correccion`) para preparar la pantalla
  *      para la siguiente actualización.
  */
@@ -5110,17 +5138,17 @@ void tDisplay_m8axScreen12(unsigned long mElapsed)
     background.pushSprite(0, 0);
     break;
   default:
-    // En caso de que el número esté fuera de rango, puedes poner una imagen predeterminada o hacer algo más.
+    // Número fuera de rango: no se hace nada
     break;
   }
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   if (colorI % 2 == 0)
   {
-    limite = esp_random() % 15000; // Rango: 0 a 54400
+    limite = esp_random() % 15000; // Rango: 0 a 14999
   }
   else
   {
-    limite = esp_random() % 5000; // Rango: 0 a 54400
+    limite = esp_random() % 5000; // Rango: 0 a 4999
   }
   tft.setCursor(30, 60);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -5238,15 +5266,17 @@ void tDisplay_m8axScreen13(unsigned long mElapsed)
     if (abortar == 0)
       obtenerPreciosTodos(precios);
     // Quitar el mensaje: repone el fondo
-    background.pushSprite(0, 0);
+    m8axLienzo();
     int segundosAhora = timeClient.getSeconds() % 60;
-    String Textito = "M8AX - CryptoChrono 2Min - " + String(horas) + ":" + String(minutos) + ":" + String(segundosAhora) + " - " + data.currentHashRate + " KH/s";
+    char hms[9];
+    snprintf(hms, sizeof(hms), "%02d:%02d:%02d", horas, minutos, segundosAhora);
+    String Textito = "M8AX - CryptoChrono 2Min - " + String(hms) + " - " + data.currentHashRate + " KH/s";
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.setTextSize(1);
-    tft.drawLine(0, 13, 320, 13, colors[colorI]);
-    tft.setCursor(16, 2);
-    tft.print(Textito);
+    background.setTextColor(colors[colorI]);
+    background.setTextSize(1);
+    background.drawLine(0, 13, 320, 13, colors[colorI]);
+    background.setCursor(16, 2);
+    background.print(Textito);
     Textito = "";
     Textito.reserve(0);
     for (int iii = 0; iii < NUM_CRIPTOS; iii++)
@@ -5257,22 +5287,23 @@ void tDisplay_m8axScreen13(unsigned long mElapsed)
       x = 5 + col * (tft.width() / 4) + col * 5;
       y = 20 + (iii % 5) * 30;
       colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-      tft.setTextColor(colors[colorI]);
-      tft.setCursor(x, y);
-      tft.print(criptomonedas[iii].nombre);
-      tft.setCursor(x, y + 15);
+      background.setTextColor(colors[colorI]);
+      background.setCursor(x, y);
+      background.print(criptomonedas[iii].nombre);
+      background.setCursor(x, y + 15);
       if (precios[iii] != -1)
       {
-        tft.print("$");
-        tft.print(precios[iii]);
+        background.print("$");
+        background.print(precios[iii]);
       }
       else
       {
-        tft.print("$-ERROR-$");
+        background.print("$-ERROR-$");
         Serial.print("M8AX - Error Al Obtener El Precio De ");
         Serial.println(criptomonedas[iii].nombre);
       }
     }
+    m8axVuelca();
     actualizarc++;
     actualizarcalen = 0;
     actual = 0;
@@ -5324,43 +5355,41 @@ void tDisplay_m8axScreen14(unsigned long mElapsed)
     if (random_number == 1)
     {
       background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-      background.pushSprite(0, 0);
     }
     else if (random_number == 2)
     {
       background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-      background.pushSprite(0, 0);
     }
     else if (random_number == 3)
     {
       background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-      background.pushSprite(0, 0);
     }
     else if (random_number == 4)
     {
       background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-      background.pushSprite(0, 0);
     }
 
+    m8axLienzo();
     obtenerNoticias();
-    tft.setTextColor(TFT_WHITE);
-    tft.setCursor(112, 160);
-    tft.setTextSize(1);
-    tft.print("M8AX-Noticias Num-" + String(numnotis));
-    tft.setTextColor(TFT_WHITE);
-    tft.drawLine(0, 20, 320, 20, colors[colorI]); // Dibujar línea de (0, y) a (320, y)
-    tft.setCursor(1, 6);
-    tft.setTextSize(1);
+    background.setTextColor(TFT_WHITE);
+    background.setCursor(112, 160);
+    background.setTextSize(1);
+    background.print("M8AX-Noticias Num-" + String(numnotis));
+    background.setTextColor(TFT_WHITE);
+    background.drawLine(0, 20, 320, 20, colors[colorI]); // Dibujar línea de (0, y) a (320, y)
+    background.setCursor(1, 6);
+    background.setTextSize(1);
     correccion = 1;
     int millonario = atoi(data.valids.c_str());
     if (millonario == 0)
     {
-      tft.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " NO RICO");
+      background.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " NO RICO");
     }
     else
     {
-      tft.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " SI RICO");
+      background.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " SI RICO");
     }
+    m8axVuelca();
   }
   actuanot++;
   actualizarcalen = 0;
@@ -5412,166 +5441,148 @@ void tDisplay_m8axScreen15(unsigned long mElapsed)
   int horas = dataa.currentTime.substring(0, 2).toInt();
   int minutos = dataa.currentTime.substring(3, 5).toInt();
   incrementCounter();
+  static uint8_t fondo = 1;
   if (actualizarcalen == 0)
   {
-    background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
+    fondo = 1;
     actualizarcalen++;
   }
-  background.pushSprite(0, 0);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
   if (segundo % 30 == 0)
   {
-    int random_number = 1 + (esp_random() % 4);
-    if (random_number == 1)
-    {
-      background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 2)
-    {
-      background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 3)
-    {
-      background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 4)
-    {
-      background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-      background.pushSprite(0, 0);
-    }
+    fondo = 1 + (esp_random() % 4);
   }
+  m8axPonFondo(fondo);
+  m8axLienzo();
   const char *hashRateStr = dataa.currentHashRate.c_str(); // Obtener la cadena
   float hashRa = atof(hashRateStr);                        // Convertirla a flotante (float)
   dibujaAnalogKH(hashRa);
-  tft.setTextColor(TFT_WHITE);
-  tft.setTextSize(1);
+  background.setTextColor(TFT_WHITE);
+  background.setTextSize(1);
   rndnumero2 = esp_random();
   const char *factorizacion = factorize(rndnumero2);
-  tft.setCursor(4, 154);
-  tft.print(String(rndnumero2) + " - " + (factorizacion));
+  background.setCursor(4, 154);
+  background.print(String(rndnumero2) + " - " + (factorizacion));
   Serial.println("M8AX - Factorizando Número - " + String(rndnumero2) + " - " + (factorizacion));
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setCursor(4, 144);
-  tft.setTextColor(colors[colorI]);
-  tft.print("Factorizacion Nerd");
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(2, 6);
-  tft.setTextSize(1);
+  background.setCursor(4, 144);
+  background.setTextColor(colors[colorI]);
+  background.print("Factorizacion Nerd");
+  background.setTextColor(TFT_WHITE);
+  background.setCursor(2, 6);
+  background.setTextSize(1);
   int millonario = atoi(data.valids.c_str());
   if (millonario == 0)
   {
-    tft.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " NO RICO");
+    background.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " NO RICO");
   }
   else
   {
-    tft.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " SI RICO");
+    background.print(data.currentTime + " - " + dataa.currentDate + " - " + data.currentHashRate + " KH/s - " + data.temp + " Grados." + " SI RICO");
   }
-  tft.setCursor(4, 23);
-  tft.setTextSize(1);
-  tft.setTextColor(colors[colorI]);
-  tft.print("... DATOS NERD I ...");
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(4, 40);
-  tft.setTextColor(colors[colorI]);
-  tft.print("Hashes/Seg");
-  tft.setTextColor(TFT_WHITE);
+  background.setCursor(4, 23);
+  background.setTextSize(1);
+  background.setTextColor(colors[colorI]);
+  background.print("... DATOS NERD I ...");
+  background.setTextColor(TFT_WHITE);
+  background.setCursor(4, 40);
+  background.setTextColor(colors[colorI]);
+  background.print("Hashes/Seg");
+  background.setTextColor(TFT_WHITE);
   float hasheseg = hashRa * 1000;
-  tft.setCursor(4, 50);
-  tft.print((uint32_t)hasheseg);
-  tft.setCursor(4, 65);
-  tft.setTextColor(colors[colorI]);
-  tft.print("+-/Ops_Simp/Seg");
-  tft.setTextColor(TFT_WHITE);
-  uint64_t opsseg = (uint64_t)(hashRa * 1000) * 2560;
-  tft.setCursor(4, 75);
-  tft.print((unsigned long long)opsseg);
-  tft.setCursor(4, 90);
-  tft.setTextColor(colors[colorI]);
-  tft.print("GH/Dia");
-  tft.setTextColor(TFT_WHITE);
+  background.setCursor(4, 50);
+  background.print((uint32_t)hasheseg);
+  background.setCursor(4, 65);
+  background.setTextColor(colors[colorI]);
+  background.print("+-/Ops_Simp/Seg");
+  background.setTextColor(TFT_WHITE);
+  uint64_t opsseg = (uint64_t)(hashRa * 1000) * 5300;
+  background.setCursor(4, 75);
+  background.print((unsigned long long)opsseg);
+  background.setCursor(4, 90);
+  background.setTextColor(colors[colorI]);
+  background.print("GH/Dia");
+  background.setTextColor(TFT_WHITE);
   float ghdia = hashRa * 86400.0f / 1000000.0f;
-  tft.setCursor(4, 100);
+  background.setCursor(4, 100);
   char buffer[20];              // Buffer para almacenar el número formateado
   dtostrf(ghdia, 1, 3, buffer); // (valor, ancho mínimo, decimales, buffer)
-  tft.print(buffer);
-  tft.setCursor(4, 115);
-  tft.setTextColor(colors[colorI]);
-  tft.print("GOPS");
-  tft.setTextColor(TFT_WHITE);
-  float gops = ((hashRa * 1000) * 2560) / 1e9f;
-  tft.setCursor(4, 125);
-  tft.print(gops);
-  tft.setTextColor(colors[colorI]);
-  tft.setCursor(65, 115);
-  tft.print("MH/s");
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(65, 125);
+  background.print(buffer);
+  background.setCursor(4, 115);
+  background.setTextColor(colors[colorI]);
+  background.print("GOPS");
+  background.setTextColor(TFT_WHITE);
+  float gops = ((hashRa * 1000) * 5300) / 1e9f;
+  background.setCursor(4, 125);
+  background.print(gops);
+  background.setTextColor(colors[colorI]);
+  background.setCursor(65, 115);
+  background.print("MH/s");
+  background.setTextColor(TFT_WHITE);
+  background.setCursor(65, 125);
   float mhss = (hashRa / 1000);
-  tft.print(mhss);
-  tft.setCursor(193, 23);
-  tft.setTextColor(colors[colorI]);
-  tft.print("... DATOS NERD II ...");
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(230, 40);
-  tft.setTextColor(colors[colorI]);
-  tft.print("MOPS");
-  tft.setTextColor(TFT_WHITE);
-  float Mops = ((hashRa * 1000) * 2560) / 1000000;
-  tft.setCursor(230, 50);
+  background.print(mhss);
+  background.setCursor(193, 23);
+  background.setTextColor(colors[colorI]);
+  background.print("... DATOS NERD II ...");
+  background.setTextColor(TFT_WHITE);
+  background.setCursor(230, 40);
+  background.setTextColor(colors[colorI]);
+  background.print("MOPS");
+  background.setTextColor(TFT_WHITE);
+  float Mops = ((hashRa * 1000) * 5300) / 1000000;
+  background.setCursor(230, 50);
   char bufferrr[20];             // Buffer para almacenar el número formateado
   dtostrf(Mops, 8, 6, bufferrr); // (valor, ancho mínimo, decimales, buffer)
-  tft.print(bufferrr);
-  tft.setCursor(230, 65);
-  tft.setTextColor(colors[colorI]);
-  tft.print("TOPS");
-  tft.setTextColor(TFT_WHITE);
-  float Tops = ((hashRa * 1000) * 2560) / 1e12f;
-  tft.setCursor(230, 75);
+  background.print(bufferrr);
+  background.setCursor(230, 65);
+  background.setTextColor(colors[colorI]);
+  background.print("TOPS");
+  background.setTextColor(TFT_WHITE);
+  float Tops = ((hashRa * 1000) * 5300) / 1e12f;
+  background.setCursor(230, 75);
   char bufferr[20];
   dtostrf(Tops, 8, 6, bufferr);
-  tft.print(bufferr);
-  tft.drawLine(230, 90, 310, 90, TFT_WHITE);
-  tft.setCursor(236, 95);
-  tft.setTextColor(colors[colorI]);
-  tft.print("TEMPERATURA");
-  tft.setTextSize(3);
-  tft.setCursor(246, 107);
-  tft.setTextColor(TFT_WHITE);
-  tft.print(data.temp);
-  tft.setTextSize(1);
-  tft.setCursor(283, 103);
-  tft.print("o");
-  tft.setCursor(208, 138);
-  tft.print("HMS");
+  background.print(bufferr);
+  background.drawLine(230, 90, 310, 90, TFT_WHITE);
+  background.setCursor(236, 95);
+  background.setTextColor(colors[colorI]);
+  background.print("TEMPERATURA");
+  background.setTextSize(3);
+  background.setCursor(246, 107);
+  background.setTextColor(TFT_WHITE);
+  background.print(data.temp);
+  background.setTextSize(1);
+  background.setCursor(283, 103);
+  background.print("o");
+  background.setCursor(208, 138);
+  background.print("HMS");
   std::string quediase = obtenerDiaSemana(std::string(dataa.currentDate.c_str()));
-  tft.setCursor(153, 68);
-  tft.setTextColor(colors[colorI]);
-  tft.print(quediase.c_str());
-  tft.setTextColor(TFT_WHITE);
+  background.setCursor(153, 68);
+  background.setTextColor(colors[colorI]);
+  background.print(quediase.c_str());
+  background.setTextColor(TFT_WHITE);
   int X_INICIO = 230;                                      // Columna fija
   int X_FINAL = 310;                                       // Base de la barra
   int Y_POS = 147;                                         // Punto más alto
   int longitud_total = X_FINAL - X_INICIO;                 // Longitud total de la barra (80 píxeles)
   int longitud_pintada = (longitud_total * segundos) / 59; // Porcentaje de la barra según los segundos
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
+  background.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
+  background.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
   Y_POS = 135;
   longitud_pintada = (longitud_total * horas) / 23; // Porcentaje de la barra según las horas
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
+  background.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
+  background.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
   Y_POS = 141;
   longitud_pintada = (longitud_total * minutos) / 59; // Porcentaje de la barra según los minutos
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
+  background.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
+  background.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
   actualizarcalen = 0;
   actualizarc = 0;
   actuanot = 0;
+  m8axVuelca();
 }
 
 // ===== Relojes mundiales: logica de hora por ciudad (sin dependencias de hardware) =====
@@ -5701,39 +5712,20 @@ void tDisplay_m8axScreen16(unsigned long mElapsed)
   mineria = data;
   unsigned long segundo = timeClient.getSeconds();
   incrementCounter();
+  static uint8_t fondo = 1;
   if (actualizarcalen == 0)
   {
-    background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
+    fondo = 1;
     actualizarcalen++;
   }
-  background.pushSprite(0, 0);
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
   if (segundo % 30 == 0)
   {
-    int random_number = 1 + (esp_random() % 4);
-    if (random_number == 1)
-    {
-      background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 2)
-    {
-      background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 3)
-    {
-      background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 4)
-    {
-      background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-      background.pushSprite(0, 0);
-    }
+    fondo = 1 + (esp_random() % 4);
   }
+  m8axPonFondo(fondo);
+  m8axLienzo();
 
   // La hora NTP ya lleva sumado el desfase local, así que se resta para volver a UTC
 
@@ -5754,13 +5746,13 @@ void tDisplay_m8axScreen16(unsigned long mElapsed)
 
   // Cabecera ( se dibuja una sola vez, no una vez por ciudad )
 
-  tft.drawLine(0, 20, 320, 20, colors[desfaseColor % numColores]);
-  tft.setTextSize(1);
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(1, 6);
+  background.drawLine(0, 20, 320, 20, colors[desfaseColor % numColores]);
+  background.setTextSize(1);
+  background.setTextColor(TFT_WHITE);
+  background.setCursor(1, 6);
   if (epochLocal < 1700000000LL)
   {
-    tft.print("Sincronizando hora con NTP...");
+    background.print("Sincronizando hora con NTP...");
   }
   else
   {
@@ -5771,7 +5763,7 @@ void tDisplay_m8axScreen16(unsigned long mElapsed)
              loc.tm_hour, loc.tm_min, loc.tm_sec, loc.tm_mday, loc.tm_mon + 1, loc.tm_year + 1900,
              data.currentHashRate.c_str(), data.temp.c_str(),
              (atoi(data.valids.c_str()) == 0) ? "NO RICO" : "SI RICO");
-    tft.print(cab);
+    background.print(cab);
   }
 
   if (epochLocal >= 1700000000LL)
@@ -5787,17 +5779,18 @@ void tDisplay_m8axScreen16(unsigned long mElapsed)
       snprintf(diaStr, sizeof(diaStr), "%s %02d%s", diasSem[t.tm_wday], t.tm_mday, verano ? " *" : "");
       int x = (i % 4) * 80;
       int y = 25 + (i / 4) * 28;
-      tft.setTextColor(colors[(i + desfaseColor) % numColores]);
-      tft.setCursor(x + 5, y);
-      tft.print(wcCiudades[i].nombre);
-      tft.setCursor(x + 5, y + 9);
-      tft.print(horaStr);
-      tft.setCursor(x + 5, y + 18);
-      tft.print(diaStr);
+      background.setTextColor(colors[(i + desfaseColor) % numColores]);
+      background.setCursor(x + 5, y);
+      background.print(wcCiudades[i].nombre);
+      background.setCursor(x + 5, y + 9);
+      background.print(horaStr);
+      background.setCursor(x + 5, y + 18);
+      background.print(diaStr);
     }
   }
   actualizarc = 0;
   actuanot = 0;
+  m8axVuelca();
 }
 
 // Función tDisplay_m8axScreen17: Actualiza la pantalla con información de minería, dirección BTC y muestra un código QR.
@@ -5813,114 +5806,96 @@ void tDisplay_m8axScreen17(unsigned long mElapsed)
   String btcm8 = "bitcoin:bc1qljq00pm2plq2l9jxzdzt0xc8t79j9wcmu7r8em";
   unsigned long segundo = timeClient.getSeconds();
   incrementCounter();
+  static uint8_t fondo = 1;
   if (actualizarcalen == 0)
   {
-    background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
+    fondo = 1;
     actualizarcalen++;
   }
-  background.pushSprite(0, 0);
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
   if (segundo % 30 == 0)
   {
-    int random_number = 1 + (esp_random() % 4);
-    if (random_number == 1)
-    {
-      background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 2)
-    {
-      background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 3)
-    {
-      background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 4)
-    {
-      background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-      background.pushSprite(0, 0);
-    }
+    fondo = 1 + (esp_random() % 4);
   }
+  m8axPonFondo(fondo);
+  m8axLienzo();
   actualizarc = 0;
   actual = 0;
   actuanot = 0;
   correccion = 0;
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextSize(3);
-  tft.setCursor(20, 1);
-  tft.print("D");
-  tft.setCursor(20, 30);
-  tft.print("O");
-  tft.setCursor(20, 60);
-  tft.print("N");
-  tft.setCursor(20, 90);
-  tft.print("A");
-  tft.setCursor(20, 120);
-  tft.print("M");
-  tft.setCursor(20, 149);
-  tft.print("E");
-  tft.setCursor(50, 1);
-  tft.print("B");
-  tft.setCursor(50, 26);
-  tft.print("I");
-  tft.setCursor(50, 51);
-  tft.print("T");
-  tft.setCursor(50, 76);
-  tft.print("C");
-  tft.setCursor(50, 101);
-  tft.print("O");
-  tft.setCursor(50, 126);
-  tft.print("I");
-  tft.setCursor(50, 151);
-  tft.print("N");
-  tft.setCursor(242, 20);
-  tft.print("S");
-  tft.setCursor(242, 55);
-  tft.print("I");
-  tft.setCursor(242, 106);
-  tft.print("T");
-  tft.setCursor(242, 131);
-  tft.print("E");
-  tft.setCursor(272, 1);
-  tft.print("M");
-  tft.setCursor(272, 26);
-  tft.print("O");
-  tft.setCursor(272, 51);
-  tft.print("L");
-  tft.setCursor(272, 76);
-  tft.print("A");
-  tft.setCursor(272, 101);
-  tft.print(" ");
-  tft.setCursor(272, 126);
-  tft.print("M");
-  tft.setCursor(272, 151);
-  tft.print("I");
-  tft.setCursor(300, 1);
-  tft.print("T");
-  tft.setCursor(300, 26);
-  tft.print("R");
-  tft.setCursor(300, 51);
-  tft.print("A");
-  tft.setCursor(300, 76);
-  tft.print("B");
-  tft.setCursor(300, 101);
-  tft.print("A");
-  tft.setCursor(300, 126);
-  tft.print("J");
-  tft.setCursor(300, 151);
-  tft.print("O");
-  tft.setCursor(128, 162);
-  tft.setTextSize(1);
-  tft.print(data.currentHashRate + " KH/s");
+  background.setTextColor(colors[colorI]);
+  background.setTextSize(3);
+  background.setCursor(20, 1);
+  background.print("D");
+  background.setCursor(20, 30);
+  background.print("O");
+  background.setCursor(20, 60);
+  background.print("N");
+  background.setCursor(20, 90);
+  background.print("A");
+  background.setCursor(20, 120);
+  background.print("M");
+  background.setCursor(20, 149);
+  background.print("E");
+  background.setCursor(50, 1);
+  background.print("B");
+  background.setCursor(50, 26);
+  background.print("I");
+  background.setCursor(50, 51);
+  background.print("T");
+  background.setCursor(50, 76);
+  background.print("C");
+  background.setCursor(50, 101);
+  background.print("O");
+  background.setCursor(50, 126);
+  background.print("I");
+  background.setCursor(50, 151);
+  background.print("N");
+  background.setCursor(242, 20);
+  background.print("S");
+  background.setCursor(242, 55);
+  background.print("I");
+  background.setCursor(242, 106);
+  background.print("T");
+  background.setCursor(242, 131);
+  background.print("E");
+  background.setCursor(272, 1);
+  background.print("M");
+  background.setCursor(272, 26);
+  background.print("O");
+  background.setCursor(272, 51);
+  background.print("L");
+  background.setCursor(272, 76);
+  background.print("A");
+  background.setCursor(272, 101);
+  background.print(" ");
+  background.setCursor(272, 126);
+  background.print("M");
+  background.setCursor(272, 151);
+  background.print("I");
+  background.setCursor(300, 1);
+  background.print("T");
+  background.setCursor(300, 26);
+  background.print("R");
+  background.setCursor(300, 51);
+  background.print("A");
+  background.setCursor(300, 76);
+  background.print("B");
+  background.setCursor(300, 101);
+  background.print("A");
+  background.setCursor(300, 126);
+  background.print("J");
+  background.setCursor(300, 151);
+  background.print("O");
+  background.setCursor(128, 162);
+  background.setTextSize(1);
+  background.print(data.currentHashRate + " KH/s");
   uint16_t colorss[] = {TFT_WHITE, TFT_YELLOW, TFT_CYAN, TFT_GREENYELLOW}; // Array de colores
   int colorrr = esp_random() % 4;
   dibujaQR(btcm8, (320 - 150) / 2, (170 - 150) / 2, 150, colorss[colorrr]); // Dibuja el QR centrado en la pantalla 320x170
+  m8axVuelca();
 }
 
 // tDisplay_m8axScreen18: Esta función se encarga de actualizar la pantalla TFT con diversos datos relacionados con el proceso de minería y el reloj.
@@ -5955,89 +5930,70 @@ void tDisplay_m8axScreen18(unsigned long mElapsed)
   unsigned long segundo = timeClient.getSeconds();
   int segundos = segundo % 60;
   incrementCounter();
+  static uint8_t fondo = 1;
   if (actualizarcalen == 0)
   {
-    background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
+    fondo = 1;
     actualizarcalen++;
   }
-  background.pushSprite(0, 0);
   Serial.printf("\nM8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
   if (segundo % 30 == 0)
   {
-    int random_number = 1 + (esp_random() % 4);
-    if (random_number == 1)
-    {
-      background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 2)
-    {
-      background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 3)
-    {
-      background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 4)
-    {
-      background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-      background.pushSprite(0, 0);
-    }
+    fondo = 1 + (esp_random() % 4);
   }
+  m8axPonFondo(fondo);
+  m8axLienzo();
   actualizarc = 0;
   actual = 0;
   correccion = 0;
   actuanot = 0;
-  tft.setTextColor(TFT_WHITE);
+  background.setTextColor(TFT_WHITE);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextSize(1);
-  tft.setCursor(1, 90);
-  tft.print("'M8AX - Las Cifras' Num - " + String(totalci) + ". AC - " + String(aciertos) + " FA - " + String(fallos));
-  tft.drawLine(0, 100, 320, 100, colors[colorI]); // Dibujar línea de (0, y) a (320, y)
+  background.setTextSize(1);
+  background.setCursor(1, 90);
+  background.print("'M8AX - Las Cifras' Num - " + String(totalci) + ". AC - " + String(aciertos) + " FA - " + String(fallos));
+  background.drawLine(0, 100, 320, 100, colors[colorI]); // Dibujar línea de (0, y) a (320, y)
   int numeritos[6];
   int destino = 1 + (esp_random() % 1000);
   generate_random_numbers(numeritos, 6, 1, 100);
 
   // Imprime los números generados
-  tft.setCursor(2, 104);
-  tft.print("Numeros - ");
-  tft.print(numeritos[0]);
-  tft.print(" ");
-  tft.print(numeritos[1]);
-  tft.print(" ");
-  tft.print(numeritos[2]);
-  tft.print(" ");
-  tft.print(numeritos[3]);
-  tft.print(" ");
-  tft.print(numeritos[4]);
-  tft.print(" ");
-  tft.print(numeritos[5]);
-  tft.setCursor(2, 114);
-  tft.print("Numero Objetivo - " + String(destino));
-  tft.setCursor(160, 114);
+  background.setCursor(2, 104);
+  background.print("Numeros - ");
+  background.print(numeritos[0]);
+  background.print(" ");
+  background.print(numeritos[1]);
+  background.print(" ");
+  background.print(numeritos[2]);
+  background.print(" ");
+  background.print(numeritos[3]);
+  background.print(" ");
+  background.print(numeritos[4]);
+  background.print(" ");
+  background.print(numeritos[5]);
+  background.setCursor(2, 114);
+  background.print("Numero Objetivo - " + String(destino));
+  background.setCursor(160, 114);
   int millonario = atoi(data.valids.c_str());
   if (millonario == 0)
   {
-    tft.print("NoRICO - ");
-    tft.print(data.currentHashRate);
-    tft.print(" KH/s. ");
-    tft.print(data.temp);
-    tft.print(" g");
+    background.print("NoRICO - ");
+    background.print(data.currentHashRate);
+    background.print(" KH/s. ");
+    background.print(data.temp);
+    background.print(" g");
   }
   else
   {
-    tft.print("SiRICO - ");
-    tft.print(data.currentHashRate);
-    tft.print(" KH/s. ");
-    tft.print(data.temp);
-    tft.print(" g");
+    background.print("SiRICO - ");
+    background.print(data.currentHashRate);
+    background.print(" KH/s. ");
+    background.print(data.temp);
+    background.print(" g");
   }
-  tft.drawLine(0, 124, 320, 124, colors[colorI]); // Dibujar línea de (0, y) a (320, y)
-  tft.setCursor(2, 128);
+  background.drawLine(0, 124, 320, 124, colors[colorI]); // Dibujar línea de (0, y) a (320, y)
+  background.setCursor(2, 128);
   Serial.print("M8AX - Números: ");
   for (int i = 0; i < 6; i++)
   {
@@ -6053,13 +6009,13 @@ void tDisplay_m8axScreen18(unsigned long mElapsed)
   int Y_POS = 107;                                         // Punto más alto
   int longitud_total = X_FINAL - X_INICIO;                 // Longitud total de la barra (80 píxeles)
   int longitud_pintada = (longitud_total * segundos) / 59; // Porcentaje de la barra según los segundos
-  tft.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
-  tft.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
+  background.fillRect(X_INICIO, Y_POS - 1, longitud_total + 1, 3, TFT_BLACK);
+  background.drawLine(X_INICIO, Y_POS, X_INICIO + longitud_pintada, Y_POS, TFT_WHITE);
 
   // Calcula las operaciones
 
   calculate_operations(numeritos, destino, result);
-  tft.print(result);
+  background.print(result);
   uint16_t colorss[] = {TFT_WHITE, TFT_YELLOW, TFT_CYAN, TFT_GREENYELLOW, TFT_LIGHTGREY, TFT_SILVER}; // Array de colores
   int colorrr = esp_random() % 6;
   dibujaQR(String(horita), 0, 0, 98, colorss[colorrr]); // Dibuja el QR centrado en la pantalla 320x170
@@ -6067,18 +6023,19 @@ void tDisplay_m8axScreen18(unsigned long mElapsed)
   dibujaQR(String(minutitos), 115, 0, 98, colorss[colorrr]); // Dibuja el QR centrado en la pantalla 320x170
   colorrr = esp_random() % 6;
   dibujaQR(String(segundos), 228, 0, 98, colorss[colorrr]); // Dibuja el QR centrado en la pantalla 320x170
-  tft.setTextSize(5);
-  tft.setCursor(87, 30);
+  background.setTextSize(5);
+  background.setCursor(87, 30);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(":");
-  tft.setCursor(202, 30);
+  background.setTextColor(colors[colorI]);
+  background.print(":");
+  background.setCursor(202, 30);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextColor(TFT_WHITE);
-  tft.print(":");
+  background.setTextColor(colors[colorI]);
+  background.setTextColor(TFT_WHITE);
+  background.print(":");
   Serial.print("M8AX - " + String(result));
-  tft.setTextSize(1);
+  background.setTextSize(1);
+  m8axVuelca();
 }
 
 // Función principal para mostrar la simulación de un dado y una moneda en la pantalla,
@@ -6101,39 +6058,20 @@ void monedaYdado(unsigned long mElapsed)
   char horaStr[9]; // Buffer para almacenar la hora en formato HH:MM:SS
   snprintf(horaStr, sizeof(horaStr), "%02d:%02d:%02d", horita, minutitos, segundos);
   incrementCounter();
+  static uint8_t fondo = 1;
   if (actualizarc == 0)
   {
-    background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
+    fondo = 1;
     actualizarc++;
   }
-  background.pushSprite(0, 0);
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
   if (segundo % 30 == 0)
   {
-    int random_number = 1 + (esp_random() % 4);
-    if (random_number == 1)
-    {
-      background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 2)
-    {
-      background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 3)
-    {
-      background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 4)
-    {
-      background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-      background.pushSprite(0, 0);
-    }
+    fondo = 1 + (esp_random() % 4);
   }
+  m8axPonFondo(fondo);
+  m8axLienzo();
   actual = 0;
   correccion = 0;
   actuanot = 0;
@@ -6168,25 +6106,25 @@ void monedaYdado(unsigned long mElapsed)
                 (unsigned long)dadoCuenta[3], dadoCuenta[3] * 100.0 / lanzamientos,
                 (unsigned long)dadoCuenta[4], dadoCuenta[4] * 100.0 / lanzamientos,
                 (unsigned long)dadoCuenta[5], dadoCuenta[5] * 100.0 / lanzamientos);
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(108, 88);
-  tft.setTextSize(1);
-  tft.print("DADO - ");
-  tft.print(dado);
-  tft.setCursor(108, 99);
-  tft.print("MONEDA - ");
-  tft.print(moneda == 0 ? "CARA" : "CRUZ");
-  tft.setCursor(108, 110);
-  tft.print(horaStr);
-  tft.setCursor(108, 121);
-  tft.print("TEMP - ");
-  tft.print(data.temp.c_str());
-  tft.print(" G");
-  tft.setTextSize(2);
-  tft.setCursor(46, 4);
-  tft.print("EL DADO Y LA MONEDA");
-  tft.setCursor(46, 27);
-  tft.print("DE LA SUERTE");
+  background.setTextColor(TFT_WHITE);
+  background.setCursor(108, 88);
+  background.setTextSize(1);
+  background.print("DADO - ");
+  background.print(dado);
+  background.setCursor(108, 99);
+  background.print("MONEDA - ");
+  background.print(moneda == 0 ? "CARA" : "CRUZ");
+  background.setCursor(108, 110);
+  background.print(horaStr);
+  background.setCursor(108, 121);
+  background.print("TEMP - ");
+  background.print(data.temp.c_str());
+  background.print(" G");
+  background.setTextSize(2);
+  background.setCursor(46, 4);
+  background.print("EL DADO Y LA MONEDA");
+  background.setCursor(46, 27);
+  background.print("DE LA SUERTE");
   String cadena = data.currentHashRate.c_str(); // O "234,65" si necesitas reemplazar la coma
   cadena.replace(',', '.');                     // Si es necesario
   String valor = data.currentHashRate;
@@ -6194,41 +6132,29 @@ void monedaYdado(unsigned long mElapsed)
   int parteDecimal = valor.substring(valor.indexOf(".") + 1).toInt();
   dibujarDado(dado, 60, 85);
   dibujarMoneda(moneda, 250, 80);
-  tft.setTextColor(TFT_WHITE);
-  tft.setCursor(0, 132);
-  tft.setTextSize(2);
-  tft.setTextDatum(MC_DATUM); // Centra el texto
-  tft.print(quitarAcentos(numeroAEscrito(parteEntera, false)) + " Con ");
-  tft.print(quitarAcentos(numeroAEscrito(parteDecimal, true)) + " KH/s.");
-  tft.setCursor(115, 50);
-  tft.setTextSize(2);
-  tft.print(cadena);
-  tft.setCursor(114, 69);
-  tft.print(" KH/s");
-  tft.setTextSize(1);
+  background.setTextColor(TFT_WHITE);
+  background.setCursor(0, 132);
+  background.setTextSize(2);
+  background.setTextDatum(MC_DATUM); // Centra el texto
+  background.print(quitarAcentos(numeroAEscrito(parteEntera, false)) + " Con ");
+  background.print(quitarAcentos(numeroAEscrito(parteDecimal, true)) + " KH/s.");
+  background.setCursor(115, 50);
+  background.setTextSize(2);
+  background.print(cadena);
+  background.setCursor(114, 69);
+  background.print(" KH/s");
+  background.setTextSize(1);
+  m8axVuelca();
 }
 
 // Funcionalidad:
-// 1. Recupera los datos de minería utilizando la función `getMiningData()` para mostrar información sobre
-//    el número de "shares" completados, los "khashes" totales, la tasa de hashrate y la temperatura.
-// 2. Si el contador `actuanot` alcanza un múltiplo de 10 o si `correccion` es igual a 0, selecciona
-//    aleatoriamente un fondo de una lista de imágenes predefinidas para mostrar en la pantalla, usando
-//    la función `esp_random()` para generar el índice aleatorio.
-// 3. Actualiza la pantalla con el fondo seleccionado y dibuja el texto centrado "M 8 A X", "JUEGO DE", y "LA VIDA",
-//    indicativos del nombre del juego y su propósito visual.
-// 4. Rellena la pantalla con un fondo negro y reinicia la cuadrícula del "Juego de la Vida" llamando a las
-//    funciones `initGrid()` y `drawGrid()`.
-// 5. Inicia una simulación del "Juego de la Vida" con un número máximo de generaciones (`MAX_GEN_COUNT`).
-//    En cada generación, se calcula el siguiente estado de la cuadrícula (celulas vivas/muertas) mediante la
-//    función `computeCA()`, luego se actualiza la cuadrícula y se vuelve a dibujar en pantalla, haciendo uso de
-//    la función `drawGrid()`. Este ciclo se repite con un pequeño retraso (`GEN_DELAY`) entre cada paso.
-// 6. Los valores de la cuadrícula se actualizan entre generaciones con la lógica de pasar de `newgrid` a `grid`,
-//    donde las celdas se actualizan en función de las reglas del "Juego de la Vida".
-// 7. Después de completar todas las generaciones, se restablecen varios contadores y banderas como `actual`,
-//    `actualizarc`, `actualizarcalen` y `correccion` para la próxima iteración de la función.
-// 8. La función se asegura de dibujar y mostrar información visual dinámica como el "Juego de la Vida" y las
-//    estadísticas de minería, en conjunto con las imágenes de fondo aleatorias, creando una experiencia visual
-//    completa e interactiva para el usuario.
+// 1. Recupera los datos de minería, reloj y moneda e incrementa el contador.
+// 2. Empieza partida nueva si es la primera vez, si han pasado más de 2500 ms desde el último trozo o si se
+//    llegó a MAX_GEN_COUNT generaciones. Entonces elige un fondo aleatorio entre 4, escribe "M 8 A X",
+//    "JUEGO DE" y "LA VIDA", limpia la pantalla y llama a initGrid() y drawGrid().
+// 3. Durante VIDA_SLICE_MS ms calcula generaciones con computeCA(), las dibuja con drawGrid(), espera
+//    GEN_DELAY y copia newgrid en grid. Así no bloquea al minero.
+// 4. Al terminar el trozo guarda vidaUlt y pone a 0 actualizarcalen, actualizarc y actual.
 
 #define VIDA_SLICE_MS 1000
 static bool vidaInit = false;
@@ -6295,7 +6221,7 @@ void tDisplay_m8axvida(unsigned long mElapsed)
   actualizarc = 0, actual = 0;
 }
 
-// Función que gestiona la visualización de un reloj en formato de números romanos en la pantalla TFT,
+// Función que gestiona la visualización de un reloj con la hora escrita en letra en la pantalla TFT,
 // junto con información sobre minería, temperatura, tiempo y día, en una interfaz de usuario interactiva.
 // La función actualiza la pantalla con la hora actual, el día de la semana, la temperatura, el hash rate y
 // otros datos en un formato llamativo y dinámico, con colores aleatorios para los textos y barras de progreso
@@ -6310,12 +6236,12 @@ void tDisplay_m8axvida(unsigned long mElapsed)
 // 2. Extrae y calcula los componentes de la hora, minuto y segundo a partir de los datos de reloj, dividiendo los
 //    valores de horas, minutos y segundos en dígitos individuales para su visualización.
 // 3. Calcula el tiempo transcurrido en el día en segundos (`segundosDelDia`) y convierte las horas, minutos y
-//    segundos en números romanos utilizando la función `numeroAEscrito()` para mostrarlos en la pantalla.
+//    segundos en texto escrito en letra utilizando la función `numeroAEscrito()` para mostrarlos en la pantalla.
 // 4. Recupera el día de la semana y la fecha actual en formato "día/mes/año" para mostrar información adicional
 //    sobre la fecha y el estado del reloj.
 // 5. Si el valor de `actualizarc` es 0, selecciona aleatoriamente un fondo visual de una lista predefinida de
 //    imágenes usando el valor generado por `esp_random()`, y luego lo muestra en la pantalla.
-// 6. Muestra la hora en formato de números romanos (de 1 a 10 para las horas, minutos y segundos) en diferentes
+// 6. Muestra la hora escrita en letra ( horas, minutos y segundos ) en diferentes
 //    posiciones de la pantalla con colores aleatorios.
 // 7. Muestra la fecha, el hash rate, y si el usuario es "millonario" (según un cálculo basado en `valids` de minería)
 //    en varias posiciones de la pantalla, usando colores aleatorios para cada texto.
@@ -6381,165 +6307,150 @@ void RelojDeNumeros(unsigned long mElapsed)
   if (random_number == 1)
   {
     background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 2)
   {
     background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 3)
   {
     background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-    background.pushSprite(0, 0);
   }
   else if (random_number == 4)
   {
     background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-    background.pushSprite(0, 0);
   }
   actualizarc++;
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
-  tft.setTextSize(3);
-  tft.setCursor(3, 2);
+  m8axLienzo();
+  background.setTextSize(3);
+  background.setCursor(3, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(hRoman1);
-  tft.setCursor(133, 2);
+  background.setTextColor(colors[colorI]);
+  background.print(hRoman1);
+  background.setCursor(133, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(hRoman2);
-  tft.setCursor(3, 77);
+  background.setTextColor(colors[colorI]);
+  background.print(hRoman2);
+  background.setCursor(3, 77);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(mRoman1);
-  tft.setCursor(133, 77);
+  background.setTextColor(colors[colorI]);
+  background.print(mRoman1);
+  background.setCursor(133, 77);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(mRoman2);
-  tft.setCursor(3, 148);
+  background.setTextColor(colors[colorI]);
+  background.print(mRoman2);
+  background.setCursor(3, 148);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(sRoman1);
-  tft.setCursor(133, 148);
+  background.setTextColor(colors[colorI]);
+  background.print(sRoman1);
+  background.setCursor(133, 148);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(sRoman2);
-  tft.setTextSize(1);
-  tft.setCursor(250, 2);
+  background.setTextColor(colors[colorI]);
+  background.print(sRoman2);
+  background.setTextSize(1);
+  background.setCursor(250, 2);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("d " + RDia);
-  tft.setCursor(250, 16);
+  background.setTextColor(colors[colorI]);
+  background.print("d " + RDia);
+  background.setCursor(250, 16);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("m " + RMes);
-  tft.setCursor(250, 30);
+  background.setTextColor(colors[colorI]);
+  background.print("m " + RMes);
+  background.setCursor(250, 30);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("a " + RAnio);
-  tft.setCursor(250, 44);
+  background.setTextColor(colors[colorI]);
+  background.print("a " + RAnio);
+  background.setCursor(250, 44);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(quediase.c_str()));
-  tft.setCursor(250, 58);
+  background.setTextColor(colors[colorI]);
+  background.print(String(quediase.c_str()));
+  background.setCursor(250, 58);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print(String(data.currentHashRate.c_str()) + " KH/s");
+  background.setTextColor(colors[colorI]);
+  background.print(String(data.currentHashRate.c_str()) + " KH/s");
   if (millonario > 0)
   {
-    tft.setCursor(250, 72);
+    background.setCursor(250, 72);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("ERES RICO");
+    background.setTextColor(colors[colorI]);
+    background.print("ERES RICO");
   }
   else
   {
-    tft.setCursor(250, 72);
+    background.setCursor(250, 72);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-    tft.setTextColor(colors[colorI]);
-    tft.print("NO RICO");
+    background.setTextColor(colors[colorI]);
+    background.print("NO RICO");
   }
-  tft.setCursor(250, 93);
+  background.setCursor(250, 93);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("V.BLOCKS");
-  tft.setCursor(260, 109);
+  background.setTextColor(colors[colorI]);
+  background.print("V.BLOCKS");
+  background.setCursor(260, 109);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.setTextSize(5);
-  tft.print(millonario);
-  tft.setTextSize(1);
-  tft.setCursor(250, 153);
+  background.setTextColor(colors[colorI]);
+  background.setTextSize(5);
+  background.print(millonario);
+  background.setTextSize(1);
+  background.setCursor(250, 153);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("T " + TempCPU + "g");
-  tft.setTextSize(1);
-  tft.setCursor(5, 50);
+  background.setTextColor(colors[colorI]);
+  background.print("T " + TempCPU + "g");
+  background.setTextSize(1);
+  background.setCursor(5, 50);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("0 KH/s ");
-  tft.setCursor(192, 50);
+  background.setTextColor(colors[colorI]);
+  background.print("0 KH/s ");
+  background.setCursor(192, 50);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("360 KH/s");
+  background.setTextColor(colors[colorI]);
+  background.print("360 KH/s");
   int grosor = 5;
   int X_INICIO = 5;                                                             // Columna fija
   int X_FINAL = 242;                                                            // Base de la barra
   int Y_POS = 43;                                                               // Punto más alto
   int longitud_total = X_FINAL - X_INICIO;                                      // Longitud total de la barra (80 píxeles)
   int longitud_pintada = (longitud_total * data.currentHashRate.toInt()) / 360; // Porcentaje de la barra según los segundos
-  tft.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_total + 1, grosor, TFT_BLACK);
-  tft.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_pintada, grosor, colors[colorI]);
-  tft.setCursor(5, 124);
+  if (longitud_pintada > longitud_total)
+    longitud_pintada = longitud_total;
+  if (longitud_pintada < 0)
+    longitud_pintada = 0;
+  background.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_total + 1, grosor, TFT_BLACK);
+  background.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_pintada, grosor, colors[colorI]);
+  background.setCursor(5, 124);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("0 Horas");
-  tft.setCursor(192, 124);
+  background.setTextColor(colors[colorI]);
+  background.print("0 Horas");
+  background.setCursor(192, 124);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
-  tft.setTextColor(colors[colorI]);
-  tft.print("24 Horas");
+  background.setTextColor(colors[colorI]);
+  background.print("24 Horas");
   grosor = 5;
   X_INICIO = 4;                                                 // Columna fija
   X_FINAL = 242;                                                // Base de la barra
   Y_POS = 117;                                                  // Punto más alto
   longitud_total = X_FINAL - X_INICIO;                          // Longitud total de la barra (80 píxeles)
   longitud_pintada = (longitud_total * segundosDelDia) / 86400; // Porcentaje de la barra según los segundos
-  tft.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_total + 1, grosor, TFT_BLACK);
-  tft.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_pintada, grosor, colors[colorI]);
+  background.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_total + 1, grosor, TFT_BLACK);
+  background.fillRect(X_INICIO, Y_POS - (grosor / 2), longitud_pintada, grosor, colors[colorI]);
+  m8axVuelca();
 }
 
-// Función que maneja la actualización de la pantalla con información en texto plano sobre minería y reloj,
-// mostrando una imagen de fondo seleccionada aleatoriamente, y actualizando los datos de la minería cada ciertos
-// intervalos de tiempo. Además, gestiona la visualización continua de información textual sobre el estado de la
-// minería y la actividad en tiempo real. También incluye la gestión de imágenes aleatorias para dar variedad visual.
+// Pantalla de texto plano con datos de minería y reloj.
 //
 // Parámetros:
-// - mElapsed: Tiempo transcurrido desde el inicio o la última actualización.
+// - mElapsed: Tiempo transcurrido, usado para pedir los datos de minería, reloj y moneda.
 //
 // Funcionalidad:
-// 1. Recupera los datos de minería, reloj y moneda utilizando las funciones `getMiningData()`, `getClockData()`
-//    y `getCoinData()` para obtener la información que se mostrará en la pantalla.
-// 2. Se obtiene el tiempo actual (segundos) utilizando la función `timeClient.getSeconds()` para poder manejar
-//    los intervalos de tiempo para la actualización de la pantalla.
-// 3. Se incrementa el contador mediante `incrementCounter()` para hacer un seguimiento del tiempo transcurrido o
-//    el número de actualizaciones.
-// 4. Si el valor de `actualizarc` es 0, se selecciona una imagen de fondo aleatoria y se muestra en la pantalla.
-//    Las imágenes de fondo pueden ser: `ImagenM8AX`, `M8AXRelojLunar`, `M8AXQuote1` o `M8AXQuote2`.
-//    Esta imagen se muestra al inicio de la función y cada vez que `segundo % 30 == 0` para crear un cambio visual.
-// 5. La función `datosPantallaTextoPlano()` se encarga de actualizar la información textual que se muestra sobre la
-//    pantalla, como el estado de la minería, el tiempo y otros detalles en formato de texto plano.
-// 6. El uso de `background.pushImage()` y `background.pushSprite()` asegura que se actualice la pantalla correctamente
-//    con la nueva imagen o los datos mostrados.
-// 7. La función imprime en el monitor serie el estado de la minería, mostrando el número de shares completados, el
-//    total de Khashes, el hash rate actual y la temperatura.
-// 8. Cada 30 segundos (`segundo % 30 == 0`), se elige aleatoriamente una nueva imagen de fondo y se muestra en la
-//    pantalla, proporcionando una experiencia visual dinámica.
-// 9. Cada 5 segundos (`segundo % 5 == 0`), se actualiza nuevamente la información textual sobre la pantalla para
-//    mostrar los datos más recientes sobre la minería.
-// 10. Al final de la ejecución, los valores de las variables `actual`, `correccion`, `actuanot` y `actualizarcalen`
-//     se restablecen a 0 para preparar la función para la siguiente iteración.
+// 1. Recupera los datos con getMiningData(), getClockData() y getCoinData().
+// 2. Incrementa el contador con incrementCounter().
+// 3. Al entrar ( actualizarc == 0 ) usa el fondo 1. Después, cada vez que el segundo es múltiplo de 30,
+//    elige un fondo aleatorio entre 1 y 4.
+// 4. Pone el fondo con m8axPonFondo(), compone los datos con datosPantallaTextoPlano() y lo vuelca con m8axVuelca().
+// 5. Imprime en el monitor serie los shares, los Khashes, el hashrate y la temperatura.
+// 6. Al final pone a 0 actual, correccion, actuanot y actualizarcalen.
 
 void datoTextPlano(unsigned long mElapsed)
 {
@@ -6549,45 +6460,22 @@ void datoTextPlano(unsigned long mElapsed)
   mineria = getMiningData(mElapsed);
   unsigned long segundo = timeClient.getSeconds();
   incrementCounter();
+  static uint8_t fondo = 1;
   if (actualizarc == 0)
   {
-    background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-    background.pushSprite(0, 0);
+    fondo = 1;
     actualizarc++;
-    background.pushSprite(0, 0);
-    datosPantallaTextoPlano();
   }
   Serial.printf("M8AX - >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
                 data.completedShares.c_str(), data.totalKHashes.c_str(), data.currentHashRate.c_str(), data.temp.c_str());
   if (segundo % 30 == 0)
   {
-    int random_number = 1 + (esp_random() % 4);
-    if (random_number == 1)
-    {
-      background.pushImage(0, 0, ImagenM8AXWidth, ImagenM8AXHeight, ImagenM8AX);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 2)
-    {
-      background.pushImage(0, 0, M8AXRelojLunarWidth, M8AXRelojLunarHeight, M8AXRelojLunar);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 3)
-    {
-      background.pushImage(0, 0, M8AXQuote1Width, M8AXQuote1Height, M8AXQuote1);
-      background.pushSprite(0, 0);
-    }
-    else if (random_number == 4)
-    {
-      background.pushImage(0, 0, M8AXQuote2Width, M8AXQuote2Height, M8AXQuote2);
-      background.pushSprite(0, 0);
-    }
+    fondo = 1 + (esp_random() % 4);
   }
-  if (segundo % 5 == 0)
-  {
-    background.pushSprite(0, 0);
-    datosPantallaTextoPlano();
-  }
+  m8axPonFondo(fondo);
+  m8axLienzo();
+  datosPantallaTextoPlano();
+  m8axVuelca();
   actual = 0;
   correccion = 0;
   actuanot = 0;
@@ -13008,6 +12896,8 @@ void analiCadaSegundo(unsigned long frame)
   {
     BOT_TOKEN = Settings.botTelegram;
     CHAT_ID = Settings.ChanelIDTelegram;
+    BOT_TOKEN.trim(); // solo espacios cuenta como vacío
+    CHAT_ID.trim();
     zonilla = Settings.Timezone;
     startTime = (epochTime > 1700000000UL) ? epochTime : 0;
     diadecambios = dia;
@@ -13063,7 +12953,7 @@ void analiCadaSegundo(unsigned long frame)
 
     static int fallosSeguidos = 0;
     bool enviado = true;
-    if (BOT_TOKEN != "NO CONFIGURADO" && CHAT_ID != "NO CONFIGURADO")
+    if (BOT_TOKEN.length() > 0 && CHAT_ID.length() > 0 && BOT_TOKEN != "NO CONFIGURADO" && CHAT_ID != "NO CONFIGURADO")
     {
       enviado = recopilaTelegram(); // Envia el mensaje a Telegram
     }
@@ -13096,11 +12986,10 @@ void analiCadaSegundo(unsigned long frame)
     tft.setTextColor(colors[colorIndex]);
     tft.setTextSize(3), tft.setCursor(0, 0);
     const char *mensaje1 = (rndnumero % 2 == 0) ? "La Esperanza Es\nLo Ultimo Que\nSe Pierde...\nLo Conseguiremos!\n\n     VAMOS !" : "Hope Is The Last\nThing To Lose, We\nWill Achieve It!\n\n    COME ON !";
-    tft.println(mensaje1), tft.setTextSize(1), tft.println("");
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_WHITE);
-    tft.println("     ... By M8AX ...");
-    delay(3000);
+    tft.println(mensaje1);
+    tft.setTextSize(1);
+    tft.println("");
+    tft.setTextSize(2), tft.setTextColor(TFT_WHITE), tft.println("     ... By M8AX ..."), delay(3000);
   }
 }
 
@@ -13136,10 +13025,31 @@ void tDisplay_AnimateCurrentScreen(unsigned long frame)
   }
 }
 
-// Aún sin implementación
+// La pantallita parpadea todo el rato para que nos demos cuenta de que somos "RICOS"
+
+extern volatile uint32_t valids; // bloques válidos ( mining.cpp )
 
 void tDisplay_DoLedStuff(unsigned long frame)
 {
+  static bool primeraVez = true;
+  static bool alarmaBloque = false;
+  static uint32_t validosAlArrancar = 0;
+  static unsigned long ultimoCambio = 0;
+
+  if (primeraVez)
+  {
+    primeraVez = false;
+    validosAlArrancar = valids;
+  }
+
+  if (valids > validosAlArrancar)
+    alarmaBloque = true;
+
+  if (alarmaBloque && millis() - ultimoCambio >= 500)
+  {
+    ultimoCambio = millis();
+    digitalWrite(TFT_BL, !digitalRead(TFT_BL));
+  }
 }
 
 // Definición de la estructura `tDisplayDriver` que encapsula las funciones necesarias para controlar las pantallas y sus interacciones. Esta estructura contiene las siguientes funciones:

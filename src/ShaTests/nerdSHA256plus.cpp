@@ -1,16 +1,17 @@
 /************************************************************************************
-*   written by: Bitmaker
-*   based on: Blockstream Jade shaLib
-*   thanks to @LarryBitcoin
-
-*   Description:
-
-*   NerdSha256plus is a custom C implementation of sha256d based on Blockstream Jade
-    code https://github.com/Blockstream/Jade
-
-    The folowing file can be used on any ESP32 implementation using both cores
-
-*************************************************************************************/
+ *   written by: Bitmaker
+ *   modified by: m8ax
+ *   based on: Blockstream Jade shaLib
+ *   thanks to @LarryBitcoin
+ *
+ *   Description:
+ *
+ *   NerdSha256plus is a custom C implementation of sha256d based on Blockstream Jade
+ *   code https://github.com/Blockstream/Jade
+ *
+ *   The folowing file can be used on any ESP32 implementation using both cores
+ *
+ *************************************************************************************/
 
 #define NDEBUG
 #include <stdio.h>
@@ -104,7 +105,7 @@ void ByteReverseWords(uint32_t *out, const uint32_t *in, uint32_t byteCount)
         out[i] = ByteReverseWord32(in[i]);
 }
 
-IRAM_ATTR void nerd_mids(uint32_t *digest, const uint8_t *dataIn)
+NERD_MIDS_ATTR void nerd_mids(uint32_t *digest, const uint8_t *dataIn)
 {
     uint32_t A[8] = {0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19};
 

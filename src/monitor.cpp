@@ -14,7 +14,7 @@
 extern uint32_t templates;
 extern uint32_t hashes;
 extern uint32_t Mhashes;
-extern uint32_t totalKHashes;
+extern uint64_t totalKHashes;
 extern uint32_t elapsedKHs;
 extern uint64_t upTime;
 extern uint32_t shares;  // increase if blockhash has 32 bits of zeroes
@@ -330,16 +330,9 @@ String getCurrentHashRate(unsigned long mElapsed)
     }
   }
 
-  switch (s_hashrate_scale)
-  {
-  case HashRateScale_99KH:
-  case HashRateScale_999KH:
-    s_hashrate_txt = String(avg_hashrate, 2);
-    break;
-  default:
-    s_hashrate_txt = String((int)avg_hashrate);
-    break;
-  }
+  // M8AX - Hasta 999.99 KH/s: 2 decimales ( "986.00" ). Desde 1000: un decimal menos
+  // ( "1000.0" ), que ocupa los mismos 6 caracteres y no descuadra ninguna pantalla.
+  s_hashrate_txt = String(avg_hashrate, avg_hashrate >= 999.995 ? 1 : 2);
   return s_hashrate_txt;
 }
 
@@ -362,7 +355,7 @@ mining_data getMiningData(unsigned long mElapsed)
 
   data.completedShares = shares;
   data.totalMHashes = Mhashes;
-  data.totalKHashes = totalKHashes;
+  data.totalKHashes = String(totalKHashes);
   data.currentHashRate = getCurrentHashRate(mElapsed);
   data.templates = templates;
   data.bestDiff = best_diff_string;
@@ -379,7 +372,7 @@ clock_data getClockData(unsigned long mElapsed)
   clock_data data;
 
   data.completedShares = shares;
-  data.totalKHashes = totalKHashes;
+  data.totalKHashes = String(totalKHashes);
   data.currentHashRate = getCurrentHashRate(mElapsed);
   data.btcPrice = getBTCprice();
   data.blockHeight = getBlockHeight();
@@ -407,7 +400,7 @@ coin_data getCoinData(unsigned long mElapsed)
   updateGlobalData(); // Update gData vars asking mempool APIs
 
   data.completedShares = shares;
-  data.totalKHashes = totalKHashes;
+  data.totalKHashes = String(totalKHashes);
   data.currentHashRate = getCurrentHashRate(mElapsed);
   data.btcPrice = getBTCprice();
   data.currentTime = getTime();

@@ -5,7 +5,7 @@
  *   Descripción:
  *   ------------
  *
- *   Versión Para Placas WROOM ESP32D, Optimizada Para Minar A 395 KH/s Sin Pantalla.
+ *   Versión Para Placas WROOM ESP32D, Optimizada Para Minar A ~1000 KH/s Sin Pantalla.
  *   Utilizaremos El LED Para Indicar Estados Importantes.
  *
  *   Es **Necesario** Que Durante La **Primera Configuración Del Minero** Se Introduzca Correctamente
@@ -31,10 +31,10 @@
  *   I                     - **Al Arrancar** → "Hola M8AX" En Código Morse Con El LED.
  *   II                    - **LED Encendido Constante Tras Ligeros Parpadeos Rápidos** → Modo Configuración.
  *   III                   - **Sincronización De Hora Exitosa Al Arrancar** → Parpadeo Súper Rápido Del LED.
- *   IV                    - **Parpadeo Fuerte 2 Ticks + 2 Ticks** → Minando A Más De 350 KH/s - ( De 8h A 19h ).
- *   V                     - **Parpadeo Tenue 2 Ticks + 2 Ticks** → Minando A Más De 350 KH/s - ( De 20h A 7h ).
- *   NOTA SOBRE ( IV Y V ) - **Fin De Semana ( Vie / Sáb / Dom ) - Parpadeo 3 Ticks + 3 Ticks** → Misma Condición Horaria Y De Minado ( > 350 KH/s ).
- *   VI                    - **Parpadeo Fuerte Tick Medio Largo Y Uno Más Corto** → Minando A Menos De 350 KH/s.
+ *   IV                    - **Parpadeo Fuerte 2 Ticks + 2 Ticks** → Minando A Más De 900 KH/s - ( De 8h A 19h ).
+ *   V                     - **Parpadeo Tenue 2 Ticks + 2 Ticks** → Minando A Más De 900 KH/s - ( De 20h A 7h ).
+ *   NOTA SOBRE ( IV Y V ) - **Fin De Semana ( Vie / Sáb / Dom ) - Parpadeo 3 Ticks + 3 Ticks** → Misma Condición Horaria Y De Minado ( > 900 KH/s ).
+ *   VI                    - **Parpadeo Fuerte Tick Medio Largo Y Uno Más Corto** → Minando A Menos De 900 KH/s.
  *   VII                   - **Sin LED Azul** → No Está Minando.
  *   VIII                  - **LED Encendiéndose Y Apagándose A Lo Loco No Simétricos** → ¡Has Minado Un Bloque! ¡Eres Rico!
  *   IX                    - **Parpadeo Estilo "Pi Pi" De Reloj Casio** → Es Una Hora En Punto.
@@ -64,6 +64,7 @@
  *   El Proceso De Minería Es Competitivo, Ya Que Varios Mineros Intentan Resolver El Problema Al Mismo Tiempo.
  *   Cuanto Mayor Sea El Hashrate, Más Probabilidades Tiene Un Minero De Ganar La Recompensa.
  *   Los Mineros Ayudan A Mantener La Seguridad Y El Funcionamiento Descentralizado De La Red De Bitcoin.
+ *
  *   1 - "Bitcoin Es La Mejor Reserva De Valor Del Siglo XXI." – Michael Saylor, CEO De MicroStrategy.
  *   2 - "Creo Que Bitcoin Es Un Refugio Seguro Contra La Inflación Y Un Activo Para El Futuro." – Tim Draper, Inversionista.
  *   3 - "La Tecnología De Bitcoin Es Una Revolución Que Cambiará El Sistema Financiero Global." – Jack Dorsey, CEO De Block.
@@ -71,7 +72,7 @@
  *   5 - "Forma De Almacenar Valor Que No Depende De Gobiernos Ni Instituciones." – Barry Silbert, CEO De Digital Currency Group.
  *
  *
- *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2560 Líneas De Código En 12h --- ///\\\
+ *             ///\\\ --- Minimizando Código, Maximizando Funcionalidad. Solo 2580 Líneas De Código En 12h --- ///\\\
  *
  *                                                     .M8AX Corp. - ¡A Minar!
  *
@@ -113,12 +114,13 @@
 #define m8ax 2
 #define MAX_RESULT_LENGTH 500
 #define MAX_NUMBERS 6
-#define MAX_HASHRATE 400
+#define MAX_HASHRATE 1000
 #define BAR_LENGTH 42
 #define GOTAAGUA 0.00005
 #define pasoskm 0.0007
 
 extern TSettings Settings;
+extern volatile uint32_t sharesRejected;
 extern nvMemory nvMem;
 void saveStat();
 
@@ -229,7 +231,7 @@ std::pair<String, String> Tresultado;
 const int morseLength = sizeof(morse) / sizeof(morse[0]);
 int sumatele = 1, maxtemp = 0, mintemp = 1000, sumacalen = 0, fallos = 0, aciertos = 0, totalci = 0, cambioDeDia = 0, solouna = 0, zonilla;
 uint32_t nominando = 0, cuenta = 0, rndnumero = 0, alertatemp = 0, totalparpadeosled = 0;
-float maxkh = 0.00, minkh = 1000.00, porcentaje = 0.00, eficiencia = 0.00, consumo = 1.18, costo_mensual = 0.00, distanciaLuna = 384400, distanciaSol = 149600000, distanciadiamsol = 1390900, circumluna = 10921, precioDeBTC = 0.0, anterBTC = 0.0, anterBTC2 = 0.0;
+float maxkh = 0.00, minkh = 100000.00, porcentaje = 0.00, eficiencia = 0.00, consumo = 1.18, costo_mensual = 0.00, distanciaLuna = 384400, distanciaSol = 149600000, distanciadiamsol = 1390900, circumluna = 10921, precioDeBTC = 0.0, anterBTC = 0.0, anterBTC2 = 0.0;
 double parpadeosPorSegundo = 1.0;
 const unsigned long interval = 60 * 2 * 60;
 const unsigned long minStartupTime = interval;
@@ -265,10 +267,10 @@ void MostrarComportamientoLED()
   Serial.println(" I                   - Al Arrancar → 'Hola M8AX' En Código Morse Con El LED.");
   Serial.println(" II                  - LED Encendido Constante Tras Ligeros Parpadeos Rápidos → Modo Configuración.");
   Serial.println(" III                 - Sincronización De Hora Exitosa Al Arrancar → Parpadeo Súper Rápido Del LED.");
-  Serial.println(" IV                  - Parpadeo Fuerte 2 Ticks + 2 Ticks → Minando A Más De 350 KH/s - ( De 8h A 19h ).");
-  Serial.println(" V                   - Parpadeo Tenue 2 Ticks + 2 Ticks → Minando A Más De 350 KH/s - ( De 20h A 7h ).");
-  Serial.println(" Nota Sobre (IV Y V) - Fin De Semana ( Vie / Sáb / Dom ) - Parpadeo 3 Ticks + 3 Ticks → Misma Condición Horaria Y De Minado ( > 350 KH/s ).");
-  Serial.println(" VI                  - Parpadeo Fuerte Tick Medio Largo Y Uno Más Corto → Minando A Menos De 350 KH/s.");
+  Serial.println(" IV                  - Parpadeo Fuerte 2 Ticks + 2 Ticks → Minando A Más De 900 KH/s - ( De 8h A 19h ).");
+  Serial.println(" V                   - Parpadeo Tenue 2 Ticks + 2 Ticks → Minando A Más De 900 KH/s - ( De 20h A 7h ).");
+  Serial.println(" Nota Sobre (IV Y V) - Fin De Semana ( Vie / Sáb / Dom ) - Parpadeo 3 Ticks + 3 Ticks → Misma Condición Horaria Y De Minado ( > 900 KH/s ).");
+  Serial.println(" VI                  - Parpadeo Fuerte Tick Medio Largo Y Uno Más Corto → Minando A Menos De 900 KH/s.");
   Serial.println(" VII                 - Sin LED Azul → No Está Minando.");
   Serial.println(" VIII                - LED Encendiéndose Y Apagándose A Lo Loco No Simétricos → ¡Has Minado Un Bloque! ¡Eres Rico!");
   Serial.println(" IX                  - Parpadeo Estilo 'Pi Pi' De Reloj Casio → Es Una Hora En Punto.");
@@ -463,7 +465,7 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
       http.end();
       return std::make_pair(ciudad, temperatura);
     }
-    ciudad = doc["city"].as<String>();
+    ciudad = doc["city"] | "ERROR";
     if (!doc["lat"].isNull() && !doc["lon"].isNull())
     {
       latitud = String(doc["lat"].as<float>(), 6);
@@ -486,8 +488,8 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
     {
       bool seguro = (intento == 1);
       String urlTemp = String(seguro ? "https" : "http") + "://api.open-meteo.com/v1/forecast?latitude=" + latitud + "&longitude=" + longitud + "&current=temperature_2m";
-      HTTPClient h2;
       WiFiClientSecure clientS;
+      HTTPClient h2;
       h2.setConnectTimeout(3000);
       h2.setTimeout(5000);
       if (seguro)
@@ -1235,8 +1237,15 @@ String generarCalendario(int annio, int mes)
   return calendario;
 }
 
-const char *convertirTiempoNoMinando(uint32_t segundos)
+const char *convertirTiempoNoMinando(double segundosEntrada)
 {
+  uint32_t segundos;
+  if (!(segundosEntrada > 0))
+    segundos = 0;
+  else if (segundosEntrada > 4294967000.0)
+    segundos = 4294967000UL;
+  else
+    segundos = (uint32_t)segundosEntrada;
   uint32_t dias, horas, minutos, segs;
   dias = segundos / 86400;
   segundos %= 86400;
@@ -1803,7 +1812,7 @@ bool recopilaTelegram()
   cadenaEnvio += String("Dir.MAC - ") + WiFi.macAddress().c_str() + "\n";
   cadenaEnvio += String("IP Pública - ") + ipPublica + "\n";
   cadenaEnvio += String("IP Local - ") + WiFi.localIP().toString() + "\n";
-  float Gops = ((data.currentHashRate.toFloat() * 1000) * 2560) / 1e9;
+  float Gops = ((data.currentHashRate.toFloat() * 1000) * 5300) / 1e9;
   char tbuffer[10];
   dtostrf(Gops, 8, 6, tbuffer);
   cadenaEnvio += "Modelo Del Chip - " + String(ESP.getChipModel()) + ", " + String(ESP.getCpuFreqMHz()) + " Mhz, " + String(ESP.getChipCores()) + " Núcleos, ( " + String(tbuffer) + " RT.GOPS )\n";
@@ -1824,6 +1833,8 @@ bool recopilaTelegram()
   cadenaEnvio += "Barra De Velocidad KH/s - " + generarBarraHash(valor.toFloat()) + "\n";
   int parteEntera = valor.substring(0, valor.indexOf(".")).toInt();
   int parteDecimal = valor.substring(valor.indexOf(".") + 1).toInt();
+  if (valor.indexOf(".") >= 0 && valor.length() - valor.indexOf(".") - 1 == 1)
+    parteDecimal *= 10;
   cadenaEnvio += "HR Escrito - " + numeroAEscrito(parteEntera, false) + " Con " + numeroAEscrito(parteDecimal, true) + " KH/s\n";
   cadenaEnvio += "HR Binario - " + ABinario(parteEntera) + " Con " + ABinario(parteDecimal) + " KH/s\n";
   cadenaEnvio += "HR Hex - " + String(parteEntera, HEX) + " Con " + String(parteDecimal, HEX) + " KH/s\n";
@@ -1874,7 +1885,7 @@ bool recopilaTelegram()
     cadenaEnvio += "\nSi Cada Carácter De Un Hash, Fuera Una Gota De Agua - ";
     cadenaEnvio += String(litrostotales) + " Litros/s";
     cadenaEnvio += "\nLlenaríamos Una Piscina Olímpica En - ";
-    cadenaEnvio += (String(convertirTiempoNoMinando((uint32_t)(2500000 / litrostotales))).c_str());
+    cadenaEnvio += (String(convertirTiempoNoMinando(2500000.0 / litrostotales)).c_str());
     cadenaEnvio += "\nSi Cada KH/s, Fuera Un Paso, Andarías A - ";
     cadenaEnvio += String(kmandando, 5) + " Km/s | " + String(kmandando * 3600.0, 5) + " Km/h";
     cadenaEnvio += "\nLibros Del Quijote Escritos - ";
@@ -1892,8 +1903,9 @@ bool recopilaTelegram()
   cadenaEnvio += "Tiempo De CPU A Más De 75° - ";
   cadenaEnvio += (String(convertirTiempoNoMinando(alertatemp)).c_str());
   cadenaEnvio += "\nPlantillas De Bloque - " + data.templates + "\n";
-  cadenaEnvio += "Shares Enviados A La Pool - " + data.completedShares + "\n";
-  cadenaEnvio += "Mejor Dificultad Alcanzada - " + data.bestDiff + "\n";
+  cadenaEnvio += "Sha. Env. Al Pool - " + data.completedShares + "\n";
+  cadenaEnvio += "Sha. Rech. ( NO ERRORES ) - " + String((unsigned)sharesRejected) + "\n";
+  cadenaEnvio += "Mejor Dif. Alcanzada - " + data.bestDiff + "\n";
   cadenaEnvio += "Cómputo Total - " + String(atof(data.totalKHashes.c_str()), 0) + " KH - ( " + String(atof(data.totalKHashes.c_str()) / 1e3, 3) + " MH | " + String(atof(data.totalKHashes.c_str()) / 1e6, 3) + " GH | " + String(atof(data.totalKHashes.c_str()) / 1e9, 3) + " TH )\n";
   cadenaEnvio += "Pool De Minería - " + Settings.PoolAddress + "\n";
   cadenaEnvio += "Puerto Del Pool - " + String(Settings.PoolPort) + "\n";
@@ -1915,8 +1927,6 @@ bool recopilaTelegram()
   cadenaEnvio += "Factorización De Número - 1 - " + String(rndnumero) + " -> " + FactorizaM8AX(rndnumero) + "\n";
   rndnumero = esp_random();
   cadenaEnvio += "Factorización De Número - 2 - " + String(rndnumero) + " -> " + FactorizaM8AX(rndnumero) + "\n";
-  rndnumero = esp_random();
-  cadenaEnvio += "Factorización De Número - 3 - " + String(rndnumero) + " -> " + FactorizaM8AX(rndnumero) + "\n";
   cadenaEnvio += F("--------------------------------------------------------------------------------------------------\n");
   int numeritos[6];
   int destino = 1 + (esp_random() % 1000);
@@ -2036,7 +2046,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
       }
       else
       {
-        if (hhashrate > 350)
+        if (hhashrate > 900)
         {
           if (horas >= 20 || horas < 8)
           {
@@ -2183,7 +2193,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     Serial.printf(">>> M8AX - Dir.MAC - %s\n", WiFi.macAddress().c_str());
     Serial.printf(">>> M8AX - IP Pública - %s\n", ipPublica.c_str());
     Serial.printf(">>> M8AX - IP Local - %s\n", WiFi.localIP().toString().c_str());
-    float Gops = ((data.currentHashRate.toFloat() * 1000) * 2560) / 1e9;
+    float Gops = ((data.currentHashRate.toFloat() * 1000) * 5300) / 1e9;
     char tbuffer[10];
     dtostrf(Gops, 8, 6, tbuffer);
     Serial.printf(">>> M8AX - Modelo Del Chip - %s, %d MHz, %d Núcleos, ( %s RT.GOPS )\n", ESP.getChipModel(), ESP.getCpuFreqMHz(), ESP.getChipCores(), tbuffer);
@@ -2197,6 +2207,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     Serial.printf(">>> M8AX - Plantillas De Bloques - %s\n", data.templates.c_str());
     Serial.printf(">>> M8AX - Mejor Dificultad Alcanzada - %s\n", data.bestDiff.c_str());
     Serial.printf(">>> M8AX - Shares Enviados A La Pool - %s\n", data.completedShares.c_str());
+    Serial.printf(">>> M8AX - Shares Rechazados ( NO SON ERRORES ) - %u\n", (unsigned)sharesRejected);
     Serial.printf(">>> M8AX - HashRate - %s KH/s\n", String(hhashrate).c_str());
     Serial.printf(">>> M8AX - Barra De Velocidad KH/s - %s\n", generarBarraHash(hhashrate).c_str());
     String valor = String(hhashrate);
@@ -2248,7 +2259,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
       Serial.printf(">>> M8AX - Al Sol Llegaríamos En - %s\n", String(convertirTiempoNoMinando(tiempoSolSegundos)).c_str());
       Serial.printf(">>> M8AX - Recorreríamos El Diámetro Del Sol En - %s\n", String(convertirTiempoNoMinando(tiempoDiaSolSegundos)).c_str());
       Serial.printf(">>> M8AX - Si Cada Carácter De Un Hash, Fuera Una Gota De Agua - %s Litros/s\n", String(litrostotales).c_str());
-      Serial.printf(">>> M8AX - Llenaríamos Una Piscina Olímpica En - %s\n", (String(convertirTiempoNoMinando((uint32_t)(2500000 / litrostotales))).c_str()));
+      Serial.printf(">>> M8AX - Llenaríamos Una Piscina Olímpica En - %s\n", (String(convertirTiempoNoMinando(2500000.0 / litrostotales)).c_str()));
       Serial.printf(">>> M8AX - Si Cada KH/s, Fuera Un Paso, Andarías A - %s Km/s | %s Km/h\n", String(kmandando, 5).c_str(), String(kmandando * 3600.0, 5).c_str());
       Serial.printf(">>> M8AX - Libros Del Quijote Escritos - %.2f QJS/s\n", quijoteseg);
       Serial.printf(">>> M8AX - Si Grabamos Hashes En TxT, La Velocidad Sería - %.2f MB/s - %.2f TB/Día\n", mbteseg, tbdia);
@@ -2291,6 +2302,10 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     Serial.print(">>> M8AX - Factorización De Número - 2 - " + String(rndnumero) + " -> " + FactorizaM8AX(rndnumero) + "\n");
     rndnumero = esp_random();
     Serial.print(">>> M8AX - Factorización De Número - 3 - " + String(rndnumero) + " -> " + FactorizaM8AX(rndnumero) + "\n");
+    rndnumero = esp_random();
+    Serial.print(">>> M8AX - Factorización De Número - 4 - " + String(rndnumero) + " -> " + FactorizaM8AX(rndnumero) + "\n");
+    rndnumero = esp_random();
+    Serial.print(">>> M8AX - Factorización De Número - 5 - " + String(rndnumero) + " -> " + FactorizaM8AX(rndnumero) + "\n");
     Serial.print("--------------------------------------------------------------------------------------------------------------\n");
     rndnumero = esp_random();
     Serial.print(">>> M8AX - El Número - 1 - " + String(rndnumero) + " -> " + abinyprimo(rndnumero) + "\n");
@@ -2298,6 +2313,10 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     Serial.print(">>> M8AX - El Número - 2 - " + String(rndnumero) + " -> " + abinyprimo(rndnumero) + "\n");
     rndnumero = esp_random();
     Serial.print(">>> M8AX - El Número - 3 - " + String(rndnumero) + " -> " + abinyprimo(rndnumero) + "\n");
+    rndnumero = esp_random();
+    Serial.print(">>> M8AX - El Número - 4 - " + String(rndnumero) + " -> " + abinyprimo(rndnumero) + "\n");
+    rndnumero = esp_random();
+    Serial.print(">>> M8AX - El Número - 5 - " + String(rndnumero) + " -> " + abinyprimo(rndnumero) + "\n");
     Serial.print("--------------------------------------------------------------------------------------------------------------\n");
     calculate_operations(numeritos, destino, result);
     Serial.print(">>> M8AX - Juego De Cifras Número - " + String(totalci) + " - ( 1 Cada 30s )\n");
@@ -2413,7 +2432,7 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     subebaja = (anterBTC > 0 && precioDeBTC > 0) ? ((variacion >= 0) ? "+" : "-") + String(fabs(variacion), 5) + "%" : "... ERROR ...";
     static int fallosSeguidos = 0;
     bool enviado = true;
-    if (BOT_TOKEN != "NO CONFIGURADO" && CHAT_ID != "NO CONFIGURADO")
+    if (BOT_TOKEN.length() > 0 && CHAT_ID.length() > 0 && BOT_TOKEN != "NO CONFIGURADO" && CHAT_ID != "NO CONFIGURADO")
     {
       digitalWrite(m8ax, HIGH);
       totalparpadeosled++;
@@ -2476,7 +2495,8 @@ void noDisplay_LoadingScreen(void)
     vTaskDelay(pdMS_TO_TICKS(600));
     if (i == 3)
     {
-      Serial.print("   "), vTaskDelay(pdMS_TO_TICKS(1500));
+      Serial.print("   ");
+      vTaskDelay(pdMS_TO_TICKS(1500));
     }
   }
   Serial.print("\n\n");

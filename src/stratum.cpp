@@ -273,17 +273,20 @@ bool tx_mining_submit(WiFiClient &client, mining_subscribe mWorker, mining_job m
     // Submit
     id = getNextId(id);
     submit_id = id;
+
+    char nonceHex[9];
+    snprintf(nonceHex, sizeof(nonceHex), "%08lx", nonce);
+
     sprintf(payload, "{\"id\":%u,\"method\":\"mining.submit\",\"params\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"]}\n",
             id,
-            mWorker.wName, //"bc1qvv469gmw4zz6qa4u4dsezvrlmqcqszwyfzhgwj", //mWorker.name,
+            mWorker.wName,
             mJob.job_id.c_str(),
             mWorker.extranonce2.c_str(),
             mJob.ntime.c_str(),
-            String(nonce, HEX).c_str());
+            nonceHex);
     Serial.print("  Enviando  : ");
     Serial.print(payload);
     client.print(payload);
-    // Serial.print("  Receiving: "); Serial.println(client.readStringUntil('\n'));
 
     return true;
 }

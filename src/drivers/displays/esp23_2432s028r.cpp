@@ -44,10 +44,10 @@
  *
  *   MODO NORMAL ( según el hash rate ):
  *
- *   1. **Cuando el hash rate es mayor de 300 kH/s**:
+ *   1. **Cuando el hash rate es mayor de 900 kH/s**:
  *      - Los LEDs **rojo**, **verde** y **azul** se encienden de uno en uno, en ese orden, y vuelta a empezar.
  *
- *   2. **Cuando el hash rate es mayor de 0 kH/s pero menor o igual a 300 kH/s**:
+ *   2. **Cuando el hash rate es mayor de 0 kH/s pero menor o igual a 900 kH/s**:
  *      - El LED **azul** está encendido de forma constante.
  *      - Los LEDs **rojo** y **verde** parpadean a la vez.
  *
@@ -72,6 +72,7 @@
  *      - Cuando el contador de bloques válidos SUBE con el minero encendido, fiesta de LEDs durante 12 horas:
  *        combinaciones de colores al azar sin parar, sea de día, de noche o fin de semana.
  *      - Si se reinicia el minero, la fiesta se corta ( no se graba nada aparte ).
+ *      - Además suena el aviso del altavoz ( ver ALTAVOZ DEL MINERO - PITIDOS ).
  *
  *   8. **10 de marzo ( el cumple de M8AX )**:
  *      - Todo el día, de 00:00 a 23:59, los 3 LEDs parpadean a la vez y cambian de color al azar.
@@ -86,17 +87,54 @@
  *      - Duran menos de medio segundo y después sigue el modo que hubiera ( normal, fiesta... ).
  *      - Necesitan la hora de internet: hasta que llegue, no parpadean.
  *      - Se ajustan con PITIDO_CORTO_MS, PITIDO_HUECO_MS y PITIDO_LARGO_MS.
+ *      - Cada destello va acompañado de su pitido por el altavoz ( ver ALTAVOZ DEL MINERO - PITIDOS ).
  *
  *   APAGADO MANUAL ( desde el servidor web, manda sobre TODO, parpadeos pi pi y juegos incluidos ):
  *
  *   10. **Botón Apagar LEDs**:
  *      - Con los LEDs apagados desde la web no se enciende ninguno, en ninguna pantalla ni modo.
  *      - Al pulsar "Encender LEDs" todo vuelve a funcionar como siempre.
+ *      - Solo afecta a los LEDs: el altavoz sigue sonando.
  *
  *   NOTA: este comportamiento solo se ve en las pantallas normales ( minero, precio, reloj, banners...).
  *   Los juegos y animaciones ( Pong, Tetris, Doom, Asteroides, Cifras, etc. ) hacen sus propios destellos
  *   a tope de brillo, sea la hora y el día que sea.
  *   Los pulsos ( 9 ) son la excepción: salen en cualquier pantalla, también en los juegos.
+ *
+ *   ------------------------------------------------------------------------------------------------------
+ *                                  ALTAVOZ DEL MINERO - PITIDOS ( TONO CASIO )
+ *   ------------------------------------------------------------------------------------------------------
+ *
+ *   Altavoz conectado al conector de altavoz de la CYD ( amplificador SC8002B, entrada = GPIO26 ).
+ *   Todos los pitidos son secos y cortos, estilo reloj Casio. Usan su propio canal PWM ( SND_CANAL ),
+ *   así que no interfieren con la luz de la pantalla ni con los LEDs.
+ *
+ *   1. **Hora en punto y media hora** ( van a la vez que los destellos de los LEDs, ver punto 9 ):
+ *      - En punto ( 12:00, 13:00... ): "pi pi", dos pitidos cortos seguidos ( PITIDO_CORTO_MS ).
+ *      - Y media ( 12:30, 13:30... ): "piiii", un pitido largo ( PITIDO_LARGO_MS ).
+ *      - Necesitan la hora de internet: hasta que llegue, no suenan.
+ *      - Si otro aviso está en cola, espera a que termine el de la hora y suena justo después.
+ *
+ *   2. **¡ BLOQUE MINADO !**:
+ *      - "pi pi pi" a 2000 Hz ( SND_FREQ ). Se repite cada 30 segundos ( SND_BLOQUE_REPITE_MS ) hasta que
+ *        se toque la pantalla, igual que el aviso parpadeante en pantalla. Con 0 suena una sola vez.
+ *      - Suena a tope de volumen también de noche ( SND_BLOQUE_SUENA_DE_NOCHE = true ). Con false usa el
+ *        volumen de noche como los demás.
+ *
+ *   3. **Telegram enviado**:
+ *      - "pi pi pi pi pi", más cortito y más agudo ( 2400 Hz ), una sola vez por cada envío.
+ *      - Solo suena si el mensaje salió ( también si se da por enviado sin confirmación a tiempo ). Si
+ *        Telegram falla no suena, y sonará cuando por fin se envíe.
+ *      - Sin Telegram configurado pero con microSD puesta: suena igual al grabar el mensaje en la SD.
+ *      - Sin Telegram ni microSD no hay envío ni grabación, así que no suena.
+ *      - Grabar en la SD con Telegram configurado no añade un pitido aparte: suena uno solo por ciclo.
+ *
+ *   VOLUMEN:
+ *      - De día: SND_VOL_DIA ( 128 = 50 % de duty = volumen máximo, más de 128 no sube nada ).
+ *      - De noche, de 20:00 a 08:00: SND_VOL_NOCHE ( 12 ). Con 0 queda mudo de noche.
+ *      - La hora en punto, la y media y Telegram bajan de noche. El bloque minado no, salvo que pongas
+ *        SND_BLOQUE_SUENA_DE_NOCHE en false.
+ *      - Si todavía no ha llegado la hora de internet, se considera de día.
  *
  *   ------------------------------------------------------------------------------------------------------
  *                                  SERVIDOR WEB DEL MINERO - BOTONES
@@ -140,6 +178,18 @@
  *      - Si desde la web eliges otra pantalla en el selector, se va a esa sin volver atrás.
  *      - Sin mensaje, esa pantalla salta sola en el cambio automático y, si entras a mano, pone "Sin Mensaje".
  *
+ *   9. **Noche: NO / Noche: 25% / Noche: APAGADA**:
+ *      - Cada pulsación pasa al siguiente modo y se acuerda al reiniciar. Solo actúa de 20:00 a 08:00.
+ *        Con "25%" la pantalla baja al 25 % real del brillo máximo ( o menos, si tu barra está por debajo ).
+ *        Con "APAGADA" se apaga del todo, y al tocar la pantalla se enciende 60 segundos.
+ *
+ *  10. **Enviar A Telegram / SD Cada**:
+ *      - Lista desplegable de 15 minutos a 24 horas ( por defecto 2 horas ) que marca cada cuánto se envía
+ *        el mensaje a Telegram y se graba en la SD. Se acuerda al reiniciar.
+ *      - Encima del selector pone si el Telegram está "Configurado" o "NO Configurado ( Solo SD )".
+ *      - Al cambiarlo, la cuenta empieza de cero desde ese momento.
+ *      - Sin Telegram ni microSD no se envía ni se graba nada, pero el selector se puede tocar igual.
+ *
  *
  *           Un minero de Bitcoin es un dispositivo o software que realiza cálculos
  *           matemáticos complejos para verificar y validar transacciones en la red.
@@ -147,9 +197,9 @@
  *           a la cadena. A cambio, reciben bitcoins recién creados como recompensa.
  *
  *
- *                                 HASHRATE - 380 / 390 KH/S
+ *                                 HASHRATE - 950 / 1000 KH/S
  *
- *                     Tmp. De Programación 27H - 27625 Líneas De Código
+ *                     Tmp. De Programación 28H - 28945 Líneas De Código
  *                     -------------------------------------------------
  *
  ****************************************************************************************************************/
@@ -332,6 +382,7 @@ extern pool_data pData;
 extern DisplayDriver *currentDisplayDriver;
 extern bool invertColors;
 extern TSettings Settings;
+extern volatile uint32_t sharesRejected; // M8AX - shares rechazados por el pool ( mining.cpp )
 bool hasChangedScreen = true;
 
 OpenFontRender render;
@@ -343,11 +394,35 @@ TFT_eTouch<TFT_eSPI> touch(tft, ETOUCH_CS, 0xFF, hSPI);
 int colorI = 0, colorM8 = 0, colorIndex = 0, maxtemp = 0, mintemp = 1000, limite = 0, zonilla, solounavez = 0, solouna = 0, sumatele = 1;
 uint16_t colors[] = {TFT_WHITE, TFT_RED, TFT_GREEN, TFT_BLUE, TFT_YELLOW, TFT_CYAN, TFT_MAGENTA, TFT_ORANGE, TFT_GREENYELLOW, TFT_PINK, TFT_VIOLET, TFT_SKYBLUE, 0x04FF, TFT_GOLD, 0xF810};
 uint32_t rndnumero, uncontadormas = 0, refresca = 0, cuentita = 0, numnotis = 0, numfrases = 0, detectar = 0, detectar2 = 0;
-unsigned long lastTelegramEpochTime = 0;       // Guarda el tiempo de la última ejecución (en segundos desde Epoch)
-unsigned long startTime = 0;                   // Para guardar Epoch de inicio
-const unsigned long interval = 60 * 2 * 60;    // 2 horas en segundos (2 horas * 60 minutos * 60 segundos)
-const unsigned long minStartupTime = interval; // Segundos para que no envíe mensaje a telegram si esta configurado, nada más arrancar
-float maxkh = 0.00, minkh = 1000.00;
+unsigned long lastTelegramEpochTime = 0; // Guarda el tiempo de la última ejecución (en segundos desde Epoch)
+unsigned long startTime = 0;             // Para guardar Epoch de inicio
+// Cada cuánto se envía a Telegram y se graba en la SD. Se elige desde la web ( de 15 min a 24 h ) y se guarda en NVS
+static const uint16_t TG_MINUTOS[] = {15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440};
+#define TG_NUM_MINUTOS ((int)(sizeof(TG_MINUTOS) / sizeof(TG_MINUTOS[0])))
+#define TG_MIN_DEFECTO 120                        // 2 horas
+unsigned long interval = TG_MIN_DEFECTO * 60UL;   // en segundos. Al arrancar, el primer mensaje espera este mismo tiempo
+static uint16_t tgMinutos = TG_MIN_DEFECTO;       // el elegido
+static volatile bool tgIntervaloCambiado = false; // la web avisa y el bucle de pantalla lo aplica
+static int fallosSeguidos = 0;                    // envíos fallidos seguidos
+
+static bool tgMinutosValido(int m)
+{
+  for (int i = 0; i < TG_NUM_MINUTOS; i++)
+    if (TG_MINUTOS[i] == m)
+      return true;
+  return false;
+}
+
+static String tgTextoMinutos(uint16_t m)
+{
+  if (m < 60)
+    return String(m) + " MIN";
+  String t = String(m / 60) + "H";
+  if (m % 60)
+    t += " " + String(m % 60) + " MIN";
+  return t;
+}
+float maxkh = 0.00, minkh = 100000.00;
 char result[MAX_RESULT_LENGTH];
 const char *apiURL = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin&price_change_percentage=24h,7d", *serverName = "https://dummyjson.com/quotes/random";
 const char *urlsm8ax[] = {
@@ -597,8 +672,121 @@ static uint8_t m8axPitidoTipo = 0; // 1 = hora en punto, 2 = y media
 static unsigned long m8axPitidoT = 0;
 static int32_t m8axPitidoSlot = -1;
 
+/***********************************************************************
+ *   ALTAVOZ - Conector de altavoz de la CYD (SC8002B, entrada = GPIO26)
+ ***********************************************************************/
+#define SND_PIN 26
+#define SND_CANAL 4                    // LEDC: 0 = pantalla, 1-3 = LEDs, 4 = libre ( timer propio )
+#define SND_FREQ 2000                  // Hz del pitido ( tono Casio )
+#define SND_VOL_DIA 128                // 0-128 ( 128 = 50 % de duty = volumen máximo )
+#define SND_VOL_NOCHE 12               // de 20:00 a 08:00 ( 0 = mudo de noche )
+#define SND_BLOQUE_SUENA_DE_NOCHE true // el bloque minado suena a tope aunque sea de noche
+#define SND_BLOQUE_REPITE_MS 30000UL   // repite el aviso hasta que toques la pantalla ( 0 = una sola vez )
+
+struct SndNota
+{
+  uint16_t f; // Hz ( 0 = silencio )
+  uint16_t ms;
+};
+enum
+{
+  SND_BLOQUE = 0,
+  SND_TELEGRAM = 1
+};
+// pi pi pi
+static const SndNota SND_P_BLOQUE[] = {{SND_FREQ, 80}, {0, 100}, {SND_FREQ, 80}, {0, 100}, {SND_FREQ, 80}};
+// pi pi pi pi pi ( más cortito y más agudo )
+static const SndNota SND_P_TELEGRAM[] = {{2400, 35}, {0, 55}, {2400, 35}, {0, 55}, {2400, 35}, {0, 55}, {2400, 35}, {0, 55}, {2400, 35}};
+
+static bool sndListo = false;
+static uint8_t sndCola[4];
+static uint8_t sndNCola = 0;
+static const SndNota *sndCur = nullptr;
+static uint8_t sndLen = 0, sndIdx = 0, sndVolAct = 0;
+static unsigned long sndT = 0;
+static unsigned long sndBloqueUlt = 0;
+
+// f = 0 o vol = 0 -> silencio ( el pin se queda en LOW, sin siseo )
+static void sndNota(uint16_t f, uint8_t vol)
+{
+  if (!sndListo)
+  {
+    ledcSetup(SND_CANAL, SND_FREQ, 8);
+    ledcAttachPin(SND_PIN, SND_CANAL);
+    ledcWrite(SND_CANAL, 0);
+    sndListo = true;
+  }
+  if (f == 0 || vol == 0)
+  {
+    ledcWrite(SND_CANAL, 0);
+    return;
+  }
+  ledcSetup(SND_CANAL, f, 8); // cambia la frecuencia del timer 2, que es solo del altavoz
+  ledcWrite(SND_CANAL, vol);
+}
+
+static bool sndEsNoche()
+{
+  const uint32_t e = (uint32_t)timeClient.getEpochTime();
+  if (e < 1700000000UL)
+    return false;
+  struct tm ti;
+  m8axGmtime(e, &ti);
+  return (ti.tm_hour >= 20 || ti.tm_hour < 8);
+}
+
+static void m8axSonidoPide(uint8_t id)
+{
+  if (sndNCola < 4)
+    sndCola[sndNCola++] = id;
+}
+
+static void m8axSonidoTick()
+{
+  if (m8axPitidoOn)
+    return; // la hora en punto y la y media mandan
+  const unsigned long ahora = millis();
+  if (sndCur)
+  {
+    if (ahora - sndT < sndCur[sndIdx].ms)
+      return;
+    sndT = ahora;
+    if (++sndIdx >= sndLen)
+    {
+      sndCur = nullptr;
+      sndNota(0, 0);
+    }
+    else
+      sndNota(sndCur[sndIdx].f, sndVolAct);
+    return;
+  }
+  if (sndNCola == 0)
+    return;
+  const uint8_t id = sndCola[0];
+  for (uint8_t i = 1; i < sndNCola; i++)
+    sndCola[i - 1] = sndCola[i];
+  sndNCola--;
+  const bool noche = sndEsNoche();
+  if (id == SND_BLOQUE)
+  {
+    sndCur = SND_P_BLOQUE;
+    sndLen = sizeof(SND_P_BLOQUE) / sizeof(SndNota);
+    sndVolAct = (noche && !SND_BLOQUE_SUENA_DE_NOCHE) ? SND_VOL_NOCHE : SND_VOL_DIA;
+  }
+  else
+  {
+    sndCur = SND_P_TELEGRAM;
+    sndLen = sizeof(SND_P_TELEGRAM) / sizeof(SndNota);
+    sndVolAct = noche ? SND_VOL_NOCHE : SND_VOL_DIA;
+  }
+  sndIdx = 0;
+  sndT = ahora;
+  sndNota(sndCur[0].f, sndVolAct);
+}
+
 static void m8axLedsTodos(bool on)
 {
+  sndNota(SND_FREQ, on ? (m8axPitidoNoche ? SND_VOL_NOCHE : SND_VOL_DIA) : 0);
   if (ledPwmListo) // pantallas normales: PWM, respeta el brillo de noche
   {
     const uint8_t br = on ? (m8axPitidoNoche ? LED_BRILLO_NOCHE : LED_BRILLO_DIA) : 0;
@@ -673,9 +861,16 @@ static void actualizaLeds()
     bloqueAvisoActivo = true; // aviso en pantalla hasta que se toque
     bloqueAvisoIngles = false;
     bloqueAvisoUltimo = 0;
+    m8axSonidoPide(SND_BLOQUE);
+    sndBloqueUlt = ahora;
     Serial.println("M8AX - BLOQUE MINADO! Fiesta De LEDs 12 Horas");
   }
   validosPrev = v;
+  if (bloqueAvisoActivo && SND_BLOQUE_REPITE_MS > 0 && ahora - sndBloqueUlt >= SND_BLOQUE_REPITE_MS)
+  {
+    sndBloqueUlt = ahora;
+    m8axSonidoPide(SND_BLOQUE);
+  }
   if (fiestaBloqueActiva && (long)(fiestaBloqueHasta - ahora) <= 0)
     fiestaBloqueActiva = false;
 
@@ -735,7 +930,7 @@ static void actualizaLeds()
   ultimo = ahora;
   paso++;
 
-  if (ledHashRate > 300)
+  if (ledHashRate > 900)
   {
     // Rojo, verde, azul, uno cada vez
     uint8_t p = paso % 3;
@@ -1781,16 +1976,25 @@ void dibujaAnalogKH(float khs)
       int textY = centerY + (radius - 20) * sin(angle);
       m8p.setCursor(textX - 5, textY - 5); // Ajustar el texto
       if (i == 0)
-        m8p.print("400"); // arriba ( 12h, 0° ): 400 KH/s, es la vuelta completa
+      {
+        m8p.setCursor(textX - 12, textY - 5); // 4 cifras ( 24 px ): se mueve 12 px a la izquierda para centrarlas en la raya
+        m8p.print("1000");                    // arriba ( 12h, 0° ): 1000 KH/s, es la vuelta completa
+      }
       else if (i == 90)
       {
-        m8p.setCursor(textX - 11, textY - 5);
-        m8p.print("100"); // derecha ( 3h, 90° ): 100 KH/s
+        m8p.setCursor(textX - 11, textY - 3); // 2 px más abajo: centrado con la raya de las 3
+        m8p.print("250");                     // derecha ( 3h, 90° ): 250 KH/s
       }
       else if (i == 180)
-        m8p.print("200"); // abajo ( 6h, 180° ): 200 KH/s
+      {
+        m8p.setCursor(textX - 9, textY - 1); // 3 cifras ( 18 px ): 9 px a la izquierda para centrarlas, y 4 px más abajo para igualar el hueco con el 1000
+        m8p.print("500");                    // abajo ( 6h, 180° ): 500 KH/s
+      }
       else if (i == 270)
-        m8p.print("300"); // izquierda ( 9h, 270° ): 300 KH/s
+      {
+        m8p.setCursor(textX - 5, textY - 3); // 2 px más abajo: centrado con la raya de las 9
+        m8p.print("750");                    // izquierda ( 9h, 270° ): 750 KH/s
+      }
     }
   }
 
@@ -1800,13 +2004,13 @@ void dibujaAnalogKH(float khs)
     return;
   }
 
-  // Escala: 400 KH/s = 360° ( vuelta completa ), o sea 0.9° por cada KH/s
-  //   0 KH/s =   0° desde las 12 ( arriba )                  -> -90° en pantalla
-  // 100 KH/s =  90° ( las 3, derecha )                       ->   0° en pantalla
-  // 200 KH/s = 180° ( las 6, abajo )                         ->  90° en pantalla
-  // 300 KH/s = 270° ( las 9, izquierda )                     -> 180° en pantalla
-  // 400 KH/s = 360° ( vuelta completa, otra vez arriba )     -> 270° en pantalla
-  float angle = -90.0f + constrain(khs, 0.0f, 400.0f) * 0.9f; // en pantalla 0° es la derecha y se gira en sentido horario
+  // Escala: 1000 KH/s = 360° ( vuelta completa ), o sea 0.36° por cada KH/s
+  //   0 KH/s  =   0° desde las 12 ( arriba )                  -> -90° en pantalla
+  // 250 KH/s  =  90° ( las 3, derecha )                       ->   0° en pantalla
+  // 500 KH/s  = 180° ( las 6, abajo )                         ->  90° en pantalla
+  // 750 KH/s  = 270° ( las 9, izquierda )                     -> 180° en pantalla
+  // 1000 KH/s = 360° ( vuelta completa, otra vez arriba )     -> 270° en pantalla
+  float angle = -90.0f + constrain(khs, 0.0f, 1000.0f) * 0.36f; // en pantalla 0° es la derecha y se gira en sentido horario
 
   // Convertir el ángulo a radianes
   float radianes = angle * DEG_TO_RAD;
@@ -1823,7 +2027,7 @@ void dibujaAnalogKH(float khs)
   m8p.setCursor(142, 96);
   m8p.setTextSize(1);
   m8p.setTextColor(colors[colorI]);
-  m8p.print(String(khs));
+  m8p.print(String(khs, khs >= 999.995f ? 1 : 2)); // 6 caracteres como máximo ( 986.00 / 1003.4 ), igual que el monitor
   m8p.setCursor(142, 105);
   m8p.print(" KH/s");
 }
@@ -2763,6 +2967,8 @@ bool enviarMensajeATelegram(const String &mensaje)
     client.flush();
     client.stop();
   }
+  if (ok)
+    m8axSonidoPide(SND_TELEGRAM);
   return ok;
 }
 
@@ -3219,6 +3425,10 @@ static const char WEB_CSS[] PROGMEM =
     "fetch('/r',{method:'POST'})"
     ".then(function(){document.body.innerHTML='<p style=padding:20px>Reiniciando... Recarga La Página En Unos 30 Segundos...<br><br><br>Mientras... Si Te Apetece, Puedes Ver Mi Canal De Youtube Y Suscribirte xD - <a href=\"https://youtube.com/m8ax\" target=\"_blank\" rel=\"noopener noreferrer\">https://youtube.com/m8ax</a></p>'})"
     ".catch(function(){alert('Error')})}"
+    "function tg(s){"
+    "fetch('/t?v='+s.value,{method:'POST'})"
+    ".then(function(r){return r.text().then(function(t){alert(r.ok?'Guardado. Envío Cada '+s.options[s.selectedIndex].text:t)})})"
+    ".catch(function(){alert('Error')})}"
     "function ps(s){"
     "fetch('/s?n='+s.value,{method:'POST'})"
     ".then(function(r){if(!r.ok)r.text().then(function(t){alert(t)})})"
@@ -3233,6 +3443,12 @@ static const char WEB_CSS[] PROGMEM =
     "fetch('/p',{method:'POST'})"
     ".then(function(r){return r.text()})"
     ".then(function(t){document.getElementById('pq').textContent=t=='ON'?'Parar Parpadeo':'Parpadear 60 s'})"
+    ".catch(function(){alert('Error')});"
+    "return false}"
+    "function nc(){"
+    "fetch('/n',{method:'POST'})"
+    ".then(function(r){return r.text()})"
+    ".then(function(t){document.getElementById('nc').textContent=t})"
     ".catch(function(){alert('Error')});"
     "return false}"
     "function ld(){"
@@ -3353,23 +3569,50 @@ static bool m8axPantallaOn = true;
 static bool m8axParp = false, m8axParpFase = false;
 static unsigned long m8axParpIni = 0, m8axParpUlt = 0;
 
+static uint8_t m8axNoche = 0; // 0 = no, 1 = 25 % del brillo máximo, 2 = apagada
+static unsigned long m8axDespierta = 0;
+
+static uint8_t m8axBrillo()
+{
+  uint32_t e = timeClient.getEpochTime();
+  if (m8axNoche == 0 || e < 1700000000UL)
+    return Settings.Brightness;
+  int h = (e % 86400UL) / 3600;
+  if (h >= 8 && h < 20)
+    return Settings.Brightness;
+  if (m8axNoche == 1)
+    return Settings.Brightness < 64 ? Settings.Brightness : 64;
+  if (m8axDespierta != 0 && millis() - m8axDespierta < 60000UL)
+    return Settings.Brightness;
+  return 0;
+}
+
 static void m8axParpadeoTick()
 {
   m8axPitidoTick();
+  m8axSonidoTick();
+  if (m8axNoche == 2 && digitalRead(36) == LOW) // toque
+    m8axDespierta = millis();
+  static unsigned long ultNoche = 0;
+  if (m8axPantallaOn && !m8axParp && millis() - ultNoche >= 500)
+  {
+    ultNoche = millis();
+    ledcWrite(0, m8axBrillo());
+  }
   if (!m8axParp)
     return;
   const unsigned long ahora = millis();
   if (ahora - m8axParpIni >= 60000UL)
   {
     m8axParp = false;
-    ledcWrite(0, m8axPantallaOn ? Settings.Brightness : 0);
+    ledcWrite(0, m8axPantallaOn ? m8axBrillo() : 0);
     return;
   }
   if (ahora - m8axParpUlt >= 300UL)
   {
     m8axParpUlt = ahora;
     m8axParpFase = !m8axParpFase;
-    ledcWrite(0, m8axParpFase ? Settings.Brightness : 0);
+    ledcWrite(0, m8axParpFase ? (uint8_t)Settings.Brightness : 0);
   }
 }
 
@@ -3377,49 +3620,51 @@ static const char *const WEB_PANT[] = {
     "Minero - Pantalla Principal: Hashrate, Pool Y Datos De Minado",                       // 0  MinerScreen
     "Precio BTC - Precio En Grande, Altura De Bloque, Hashrate Y Fecha",                   // 1  BTCprice
     "Reloj - Hora Y Fecha",                                                                // 2  ClockScreen
-    "Halving - Cuenta Atrás Del Halving Y Fuegos Artificiales Con Cada Share",             // 3  Halving Y Fuegos
-    "Tiempo - Temperatura, Humedad, Presión, Viento, Lluvia, UV Y Previsión",              // 4  WeatherScreen
-    "Astronomía - Luna Dibujada, Fase, Salida Y Puesta, Distancia Y Todos Sus Datos",      // 5  AstroScreen
-    "ECG Hashrate - Electro Con Los Últimos 30 Min De Hashrate",                           // 6  ECGScreen
-    "Gran Hash - Hora, Fecha, Precio BTC A 1 Día Y 1 Semana Y Barra De Hash/s",            // 7  granHash
-    "Hash Gigante - Hashrate En Números Gigantes Con Barra De Criptos",                    // 8  hashGigante
-    "Reloj Rico / No Rico - Hora, Fecha, KH/s, Bloques Válidos Y Barras De KH/s Y 24 H",   // 9  RelojDeNumeros
-    "Frases Bitcoin - Frases Aleatorias Sobre Bitcoin",                                    // 10 m8axScreen7
-    "Datos Del Minero - KH/s, WiFi, Ciudad, Temperatura Y Enlaces",                        // 11 m8axScreen1
-    "Calendario - Calendario Del Mes Con La Hora En Dígitos",                              // 12 m8axScreen2
-    "Factorización Nerd - Factorizando Números Y Datos Nerd ( GH/Día, GOPS, MOPS, TOPS )", // 13 MegaNerd
-    "Noticias - Noticias Numeradas Con Hora, Fecha, KH/s, Temperatura Y Rico / No Rico",   // 14 m8axScreen5
-    "Frases - Frases Numeradas Con Fecha, KH/s, Temperatura Y Rico / No Rico",             // 15 m8axScreen6
-    "Banner M8AX - Banner Animado ( Necesita RAM Libre )",                                 // 16 BannerScreen
-    "Primos - Cálculo De Números Primos",                                                  // 17 Primos
-    "Cifras - Juego De Cifras Que Se Resuelve Solo En Bucle",                              // 18 Cifras
-    "Hanoi - Torres De Hanoi Resolviéndose Solas",                                         // 19 Hanoi
-    "Tetris - Tetris Jugado Por La CPU",                                                   // 20 Tetris
-    "Ajedrez - Partida De Ajedrez Entre Dos CPU",                                          // 21 Ajedrez
-    "Galaxian - Galaxian Jugado Por La CPU",                                               // 22 Galaxian
-    "Nemesis - Matamarcianos Estilo Gradius",                                              // 23 Nemesis
-    "Asteroides - Asteroides Jugado Por La CPU",                                           // 24 Asteroides
-    "Pong - Pong Con Hashrate Y Hora",                                                     // 25 Pong
-    "Krakout - Rompeladrillos Estilo Arkanoid",                                            // 26 Krakout
-    "Snake - Snake Jugado Por La CPU",                                                     // 27 Snake
-    "Flappy Hash - Flappy Bird Con Tu Hashrate",                                           // 28 FlappyHash
-    "Doom - Demo 3D Estilo Doom",                                                          // 29 Doom
-    "Life - Juego De La Vida De Conway",                                                   // 30 Life
-    "Fractales - Mandelbrot, Julia, Burning Ship, Tricorn Y Newton",                       // 31 Fractal
-    "Fractal 3D - Fractales En 3D",                                                        // 32 Fractal3D
-    "Atractores - Atractores Extraños",                                                    // 33 Atractores
-    "Galaxias - Simulación De Galaxias",                                                   // 34 Galaxias
-    "Lluvia - Efecto De Lluvia Animada",                                                   // 35 Rain
-    "Acuario - Peces, Cangrejo Y Algas",                                                   // 36 Acuario
-    "Demoscene - Efectos Calculados Pixel A Pixel",                                        // 37 Demo
-    "Dado Y Moneda - El Dado Y La Moneda De La Suerte",                                    // 38 monedaYdado
-    "Notas - Bloc De Notas Con Teclado Táctil",                                            // 39 Notas
-    "Calculadora - Calculadora Táctil",                                                    // 40 Calc
-    "Simon - Juego De Memoria Simon",                                                      // 41 Simon
-    "Conecta 4 - El 4 En Raya Contra La CPU",                                              // 42 Conecta4
-    "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 43 m8axScreen3
-    "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal",                             // 44 m8axScreen4
-    "Mensaje - Dibujo Enviado Desde La Web"};                                              // 45 Mensaje
+    "Gráfica BTC - Precio De Bitcoin De Las Últimas 24 Horas",                             // 3  BTCGrafica
+    "Halving - Cuenta Atrás Del Halving Y Fuegos Artificiales Con Cada Share",             // 4  Halving Y Fuegos
+    "Tiempo - Temperatura, Humedad, Presión, Viento, Lluvia, UV Y Previsión",              // 5  WeatherScreen
+    "Astronomía - Luna Dibujada, Fase, Salida Y Puesta, Distancia Y Todos Sus Datos",      // 6  AstroScreen
+    "ECG Hashrate - Electro Con Los Últimos 30 Min De Hashrate",                           // 7  ECGScreen
+    "Gran Hash - Hora, Fecha, Precio BTC A 1 Día Y 1 Semana Y Barra De Hash/s",            // 8  granHash
+    "Hash Gigante - Hashrate En Números Gigantes Con Barra De Criptos",                    // 9  hashGigante
+    "Reloj Rico / No Rico - Hora, Fecha, KH/s, Bloques Válidos Y Barras De KH/s Y 24 H",   // 10 RelojDeNumeros
+    "Frases Bitcoin - Frases Aleatorias Sobre Bitcoin",                                    // 11 m8axScreen7
+    "Datos Del Minero - KH/s, WiFi, Ciudad, Temperatura Y Enlaces",                        // 12 m8axScreen1
+    "Calendario - Calendario Del Mes Con La Hora En Dígitos",                              // 13 m8axScreen2
+    "Factorización Nerd - Factorizando Números Y Datos Nerd ( GH/Día, GOPS, MOPS, TOPS )", // 14 MegaNerd
+    "Noticias - Noticias Numeradas Con Hora, Fecha, KH/s, Temperatura Y Rico / No Rico",   // 15 m8axScreen5
+    "Frases - Frases Numeradas Con Fecha, KH/s, Temperatura Y Rico / No Rico",             // 16 m8axScreen6
+    "Precios Cripto - Los 18 Precios De Binance A La Vez, Con Flechas De Sube Y Baja",     // 17 PreciosScreen
+    "Banner M8AX - Banner Animado ( Necesita RAM Libre )",                                 // 18 BannerScreen
+    "Primos - Cálculo De Números Primos",                                                  // 19 Primos
+    "Cifras - Juego De Cifras Que Se Resuelve Solo En Bucle",                              // 20 Cifras
+    "Hanoi - Torres De Hanoi Resolviéndose Solas",                                         // 21 Hanoi
+    "Tetris - Tetris Jugado Por La CPU",                                                   // 22 Tetris
+    "Ajedrez - Partida De Ajedrez Entre Dos CPU",                                          // 23 Ajedrez
+    "Galaxian - Galaxian Jugado Por La CPU",                                               // 24 Galaxian
+    "Nemesis - Matamarcianos Estilo Gradius",                                              // 25 Nemesis
+    "Asteroides - Asteroides Jugado Por La CPU",                                           // 26 Asteroides
+    "Pong - Pong Con Hashrate Y Hora",                                                     // 27 Pong
+    "Krakout - Rompeladrillos Estilo Arkanoid",                                            // 28 Krakout
+    "Snake - Snake Jugado Por La CPU",                                                     // 29 Snake
+    "Flappy Hash - Flappy Bird Con Tu Hashrate",                                           // 30 FlappyHash
+    "Doom - Demo 3D Estilo Doom",                                                          // 31 Doom
+    "Life - Juego De La Vida De Conway",                                                   // 32 Life
+    "Fractales - Mandelbrot, Julia, Burning Ship, Tricorn Y Newton",                       // 33 Fractal
+    "Fractal 3D - Fractales En 3D",                                                        // 34 Fractal3D
+    "Atractores - Atractores Extraños",                                                    // 35 Atractores
+    "Galaxias - Simulación De Galaxias",                                                   // 36 Galaxias
+    "Lluvia - Efecto De Lluvia Animada",                                                   // 37 Rain
+    "Acuario - Peces, Cangrejo Y Algas",                                                   // 38 Acuario
+    "Demoscene - Efectos Calculados Pixel A Pixel",                                        // 39 Demo
+    "Dado Y Moneda - El Dado Y La Moneda De La Suerte",                                    // 40 monedaYdado
+    "Notas - Bloc De Notas Con Teclado Táctil",                                            // 41 Notas
+    "Calculadora - Calculadora Táctil",                                                    // 42 Calc
+    "Simon - Juego De Memoria Simon",                                                      // 43 Simon
+    "Conecta 4 - El 4 En Raya Contra La CPU",                                              // 44 Conecta4
+    "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 45 m8axScreen3
+    "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal",                             // 46 m8axScreen4
+    "Mensaje - Dibujo Enviado Desde La Web"};                                              // 47 Mensaje
 #define WEB_NPANT ((int)(sizeof(WEB_PANT) / sizeof(WEB_PANT[0])))
 
 /***************************************************************************
@@ -3498,12 +3743,29 @@ static void m46Dibuja()
   {
     tft.fillScreen(TFT_BLACK);
     tft.setTextColor(TFT_WHITE);
+
+    // Bloque de 140 px de alto: se centra en vertical con la altura real de la pantalla
+    int y0 = (tft.height() - 140) / 2;
+
     tft.setTextSize(3);
-    tft.setCursor(50, 85);
+    tft.setCursor((320 - tft.textWidth("Sin Mensaje")) / 2, y0);
     tft.print("Sin Mensaje");
+
     tft.setTextSize(2);
-    tft.setCursor(40, 130);
+    tft.setCursor((320 - tft.textWidth("Dibuja Uno En La Web")) / 2, y0 + 40);
     tft.print("Dibuja Uno En La Web");
+
+    IPAddress localIp = WiFi.localIP();
+    char ip[16];
+    snprintf(ip, sizeof(ip), "%d.%d.%d.%d", localIp[0], localIp[1], localIp[2], localIp[3]);
+    tft.setCursor((320 - tft.textWidth(ip)) / 2, y0 + 64);
+    tft.print(ip);
+
+    tft.setCursor((320 - tft.textWidth("Usuario: M8AX-Minero")) / 2, y0 + 100);
+    tft.print("Usuario: M8AX-Minero");
+
+    tft.setCursor((320 - tft.textWidth("Password: MinaTuPasta")) / 2, y0 + 124);
+    tft.print("Password: MinaTuPasta");
     return;
   }
   const int E = 320 / M46_W; // cada punto del dibujo = E x E puntos de la pantalla
@@ -3670,6 +3932,22 @@ static void webMensaje()
   web.send(200, "text/plain; charset=utf-8", "OK");
 }
 
+static void webNoche()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  m8axNoche = (m8axNoche + 1) % 3;
+  m8axDespierta = 0;
+  Preferences pf;
+  if (pf.begin("m8axled", false))
+  {
+    pf.putUChar("noche", m8axNoche);
+    pf.end();
+  }
+  web.send(200, "text/plain; charset=utf-8", m8axNoche == 0 ? "Noche: NO" : m8axNoche == 1 ? "Noche: 25%"
+                                                                                           : "Noche: APAGADA");
+}
+
 static void webBarra()
 {
   char l[360];
@@ -3688,8 +3966,22 @@ static void webBarra()
            m8axPantallaOn ? "Apagar Pantalla" : "Encender Pantalla", m8axParp ? "Parar Parpadeo" : "Parpadear 60 s",
            m8axLedsApagados ? "Encender LEDs" : "Apagar LEDs");
   webEnv(l);
+  snprintf(l, sizeof(l), "<div class=m><span class=b id=nc onclick='return nc()'>%s</span><br>De 20:00 a 08:00</div>",
+           m8axNoche == 0 ? "Noche: NO" : m8axNoche == 1 ? "Noche: 25%"
+                                                         : "Noche: APAGADA");
+  webEnv(l);
   snprintf(l, sizeof(l), "<div class=m>Brillo <input type=range min=10 max=255 value=%d style='width:60%%;vertical-align:middle' oninput='bv(this,0)' onchange='bv(this,1)'> <b id=bp style='color:#f7931a'>%d%%</b></div>", (int)Settings.Brightness, (int)((Settings.Brightness * 100 + 127) / 255));
   webEnv(l);
+  const bool tgBotOk = (BOT_TOKEN.length() > 0 && CHAT_ID.length() > 0 && BOT_TOKEN != "NO CONFIGURADO" && CHAT_ID != "NO CONFIGURADO");
+  snprintf(l, sizeof(l), "<div class=m>Enviar A Telegram / SD Cada<br>%s<br><select onchange='tg(this)'>",
+           tgBotOk ? "Telegram: Configurado" : "Telegram: NO Configurado ( Solo SD )");
+  webEnv(l);
+  for (int i = 0; i < TG_NUM_MINUTOS; i++)
+  {
+    snprintf(l, sizeof(l), "<option value=%u%s>%s</option>", TG_MINUTOS[i], TG_MINUTOS[i] == tgMinutos ? " selected" : "", tgTextoMinutos(TG_MINUTOS[i]).c_str());
+    webEnv(l);
+  }
+  webEnv("</select></div>");
   webEnv("<div class=m>Dejar Mensaje En El Minero<br>"
          "<canvas id=pz width=160 height=120 style='width:100%;max-width:480px;aspect-ratio:4/3;background:#000;border:1px solid #f7931a;border-radius:6px;touch-action:none;cursor:crosshair;image-rendering:pixelated;margin:6px 0'></canvas><br>"
          "Tinta <span id=pp></span><br>"
@@ -3725,7 +4017,7 @@ static void webParpadeo()
   if (m8axParp)
   {
     m8axParp = false;
-    ledcWrite(0, m8axPantallaOn ? Settings.Brightness : 0);
+    ledcWrite(0, m8axPantallaOn ? m8axBrillo() : 0);
   }
   else
   {
@@ -3775,9 +4067,31 @@ static void webBrillo()
     v = 255;
   Settings.Brightness = v;
   if (m8axPantallaOn && !m8axParp)
-    ledcWrite(0, v); // si la pantalla esta apagada o parpadeando, ya lo aplican ellas con el nuevo valor
+    ledcWrite(0, m8axBrillo()); // si la pantalla esta apagada o parpadeando, ya lo aplican ellas con el nuevo valor
   if (web.hasArg("g"))
     nvMem.saveConfig(&Settings); // solo al soltar el slider
+  web.send(200, "text/plain; charset=utf-8", "OK");
+}
+
+// POST /t?v=minutos
+static void webTelegram()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  int v = web.arg("v").toInt();
+  if (!tgMinutosValido(v))
+    return web.send(400, "text/plain; charset=utf-8", "Tiempo No Valido");
+  if (v != tgMinutos)
+  {
+    tgMinutos = v;
+    Preferences pt;
+    if (pt.begin("m8axtg", false))
+    {
+      pt.putUShort("min", tgMinutos);
+      pt.end();
+    }
+    tgIntervaloCambiado = true;
+  }
   web.send(200, "text/plain; charset=utf-8", "OK");
 }
 
@@ -4254,9 +4568,11 @@ void webAtender()
     web.on("/l", HTTP_POST, webPantallaLuz);
     web.on("/p", HTTP_POST, webParpadeo);
     web.on("/led", HTTP_POST, webLeds);
+    web.on("/n", HTTP_POST, webNoche);
     web.on("/b", HTTP_POST, webBrillo);
     web.on("/m", HTTP_POST, webMensaje, webMensajeSube);
     web.on("/e", webEstado);
+    web.on("/t", HTTP_POST, webTelegram);
     web.onNotFound(webNoEncontrado);
     web.begin();
     iniciado = true;
@@ -4340,7 +4656,8 @@ bool recopilaTelegram()
   cadenaEnvio += "----------------------- M8AX - NerdMinerV2PG-" + String(u4digits) + " DATOS DE MINERÍA - M8AX ----------------------\n";
   cadenaEnvio += "----------------------------------- " + String(fechaFormateada) + " " + quediase.c_str() + " - " + horaFormateada + " ----------------------------------\n";
   cadenaEnvio += F("------------------------------------------------------------------------------------------------\n");
-  quediase.clear(), quediase.shrink_to_fit();
+  quediase.clear();
+  quediase.shrink_to_fit();
   if (sumatele <= 3999)
   {
     cadenaEnvio += "Mensaje Número - " + convertirARomanos(sumatele) + " | F.C.FW - " + String(__DATE__) + " A Las " + String(__TIME__) + " | Hace - " + String(convertirTiempo(segundosDesdeCompilacion())).c_str() + "\n";
@@ -4385,6 +4702,7 @@ bool recopilaTelegram()
   cadenaEnvio += sdEspacioTexto() + "\n";
   cadenaEnvio += "Plantillas De Bloque - " + mineria.templates + "\n";
   cadenaEnvio += "Shares Enviados A La Pool - " + mineria.completedShares + "\n";
+  cadenaEnvio += "Shares Rechazados ( NO SON ERRORES ) - " + String((unsigned)sharesRejected) + "\n";
   cadenaEnvio += "Mejor Dificultad Alcanzada - " + mineria.bestDiff + "\n";
   cadenaEnvio += "Cómputo Total - " + mineria.totalKHashes + " KH - ( " + String(atof(mineria.totalKHashes.c_str()) / 1000, 3) + " MH )\n";
   cadenaEnvio += "Pool De Minería - " + Settings.PoolAddress + "\n";
@@ -4446,7 +4764,10 @@ bool recopilaTelegram()
   if (botOk)
     enviado = enviarMensajeATelegram(cadenaEnvio);
   else
+  {
     sumatele += 1;
+    m8axSonidoPide(SND_TELEGRAM); // sin bot: pitido igualmente al grabar en la SD
+  }
   // segunda oportunidad para la SD, con la RAM ya liberada de Telegram: solo si antes falló
   if (sdColaN && !sdSinTarjeta) // ranura vacía: un solo intento por ciclo
     sdVuelcaCola();
@@ -4523,6 +4844,11 @@ void ajustarZonaHoraria()
     return;
   if (abs(Settings.Timezone - nueva) <= 1 && Settings.Timezone != nueva)
   {
+    long salto = 3600L * (nueva - Settings.Timezone); // los tiempos guardados van en hora local
+    if (startTime)
+      startTime += salto;
+    if (lastTelegramEpochTime)
+      lastTelegramEpochTime += salto;
     Settings.Timezone = nueva;
     nvMem.saveConfig(&Settings);
     Serial.println(String("M8AX - Cambiando TimeZone... Actualmente Es UTC ") + (Settings.Timezone >= 0 ? "+" : "") + String(Settings.Timezone));
@@ -4584,7 +4910,20 @@ void esp32_2432S028R_Init(void)
     if (pf.begin("m8axled", false))
     {
       m8axLedsApagados = pf.getBool("off", false);
+      m8axNoche = pf.getUChar("noche", 0);
+      pinMode(36, INPUT);
       pf.end();
+    }
+  }
+  {
+    Preferences pt;
+    if (pt.begin("m8axtg", false))
+    {
+      int m = pt.getUShort("min", TG_MIN_DEFECTO);
+      pt.end();
+      if (tgMinutosValido(m))
+        tgMinutos = m;
+      interval = tgMinutos * 60UL;
     }
   }
   pinMode(LED_PIN, OUTPUT);
@@ -4609,7 +4948,7 @@ void esp32_2432S028R_AlternateScreenState(void)
   }
   else
   {
-    ledcWrite(0, Settings.Brightness);
+    ledcWrite(0, m8axBrillo());
     m8axPantallaOn = true;
   }
 }
@@ -5527,7 +5866,7 @@ void esp32_2432S028R_MinerScreen(unsigned long mElapsed)
   barra(155, 310, 104, (long)(310 - 155) * segundosDelDia / 86400, ant[0]);
   barra(155, 310, 124, (long)(310 - 155) * segundos / 59, ant[1]);
   barra(3, 167, 161, (long)(167 - 3) * diaSemana / 7, ant[2]);
-  barra(173, 316, 137, (long)(316 - 173) * mineria.currentHashRate.toInt() / 400, ant[3]);
+  barra(173, 316, 137, (long)(316 - 173) * mineria.currentHashRate.toInt() / 1000, ant[3]);
   barra(110, 212, 11, (long)(212 - 110) * minutitos / 59, ant[4]);
   barra(184, 316, 165, (long)(316 - 184) * (segundosDelAno / 60) / (segundosTotalesDelAno / 60), ant[5]);
   tft.endWrite();
@@ -5816,16 +6155,16 @@ void RelojDeNumeros(unsigned long mElapsed)
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   m8p.setTextColor(colors[colorI]);
   m8p.print("0 KH/s ");
-  m8p.setCursor(192, 50);
+  m8p.setCursor(186, 50); // "1000 KH/s" ( 9 caracteres x 6 px = 54 px ): va de x = 186 a x = 240, pegado al final de la barra
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   m8p.setTextColor(colors[colorI]);
-  m8p.print("400 KH/s");
+  m8p.print("1000 KH/s");
   int grosor = 5;
-  int X_INICIO = 5;                                                                // Inicio de la barra ( izquierda )
-  int X_FINAL = 242;                                                               // Final de la barra ( derecha )
-  int Y_POS = 43;                                                                  // Altura de la barra
-  int longitud_total = X_FINAL - X_INICIO;                                         // Longitud total de la barra (237 píxeles)
-  int longitud_pintada = (longitud_total * mineria.currentHashRate.toInt()) / 400; // Parte de la barra según el hashrate ( 400 KH/s = llena )
+  int X_INICIO = 5;                                                                 // Inicio de la barra ( izquierda )
+  int X_FINAL = 242;                                                                // Final de la barra ( derecha )
+  int Y_POS = 43;                                                                   // Altura de la barra
+  int longitud_total = X_FINAL - X_INICIO;                                          // Longitud total de la barra (237 píxeles)
+  int longitud_pintada = (longitud_total * mineria.currentHashRate.toInt()) / 1000; // Parte de la barra según el hashrate ( 1000 KH/s = llena )
   if (longitud_pintada > longitud_total)
     longitud_pintada = longitud_total;
   if (longitud_pintada < 0)
@@ -6298,7 +6637,6 @@ void tDisplay_m8axScreen7(unsigned long mElapsed)
     tft.pushImage(0, 0, initWidth, initHeight, M8AXRelojLunar);
     tft.fillRect(0, 0, 320, 170, TFT_BLACK);
     m8Reset(nullptr); // fondo negro
-    m8HashPrev[0] = 0;
   }
   printPoolData();
   refresca = 0;
@@ -6338,7 +6676,7 @@ void tDisplay_m8axScreen7(unsigned long mElapsed)
   m8p.print(":");
   m8p.setTextSize(2);
   m8p.setCursor(3, 92);
-  int numero = random(1, 51);
+  int numero = random(1, 101);
   if (numero == 1)
   {
     m8p.print("Por Muchas Vueltas Que Demos, Siempre Tendremos El Culo Atras...");
@@ -6539,6 +6877,206 @@ void tDisplay_m8axScreen7(unsigned long mElapsed)
   {
     m8p.print("No Es Magia, Es Matematica.");
   }
+  else if (numero == 51)
+  {
+    m8p.print("No Matter How Many Laps We Take, We Will Always Have Our Backside Behind Us...");
+  }
+  else if (numero == 52)
+  {
+    m8p.print("The Future Is Not Set, There Is No Fate, Only What We Make For Ourselves...");
+  }
+  else if (numero == 53)
+  {
+    m8p.print("Digital Gold: Mined With Code, Secured By Blockchain...");
+  }
+  else if (numero == 54)
+  {
+    m8p.print("Whoever Controls Money Controls Society. Bitcoin Gives The Power Back To The People.");
+  }
+  else if (numero == 55)
+  {
+    m8p.print("Dont Trust, Verify. The Blockchain Does Not Lie, But Governments Do.");
+  }
+  else if (numero == 56)
+  {
+    m8p.print("Strong Money Builds Strong Civilizations; Inflation Is The Tax Of Tyrants.");
+  }
+  else if (numero == 57)
+  {
+    m8p.print("Gold Was Money For Centuries, Bitcoin Is Money In The Digital Age.");
+  }
+  else if (numero == 58)
+  {
+    m8p.print("The Rules Of The Traditional Financial System Benefit A Few; Bitcoin Changes The Game.");
+  }
+  else if (numero == 59)
+  {
+    m8p.print("Time Is The Most Valuable Currency. Bitcoin Is The Only One That Does Not Lose Value.");
+  }
+  else if (numero == 60)
+  {
+    m8p.print("Banks Print Money Without Control, Bitcoin Only 21 Million. Do The Math.");
+  }
+  else if (numero == 61)
+  {
+    m8p.print("Blockchain Never Sleeps, Never Closes, Never Asks Permission.");
+  }
+  else if (numero == 62)
+  {
+    m8p.print("If Your Money Is Not Yours, It Belongs To The Bank.");
+  }
+  else if (numero == 63)
+  {
+    m8p.print("Bitcoin Cannot Be Burned, Devalued Or Frozen.");
+  }
+  else if (numero == 64)
+  {
+    m8p.print("Wallets Can Lose Keys, Bitcoin Never Loses Value.");
+  }
+  else if (numero == 65)
+  {
+    m8p.print("Fiat Is A Promise, Bitcoin Is Code.");
+  }
+  else if (numero == 66)
+  {
+    m8p.print("Whales Buy The Dip, Rookies Sell.");
+  }
+  else if (numero == 67)
+  {
+    m8p.print("Bitcoin Is Patience, Not A Lottery.");
+  }
+  else if (numero == 68)
+  {
+    m8p.print("The Price Goes Up And Down, But Bitcoin Stays.");
+  }
+  else if (numero == 69)
+  {
+    m8p.print("If You Dont Control Your Keys, You Dont Control Your Money.");
+  }
+  else if (numero == 70)
+  {
+    m8p.print("Good Money Drives Out Bad, Bitcoin Wins.");
+  }
+  else if (numero == 71)
+  {
+    m8p.print("Bitcoin Does Not Ask Permission, It Is Simply Used.");
+  }
+  else if (numero == 72)
+  {
+    m8p.print("Bitcoins Rules Are Clear, The Banks Change Daily.");
+  }
+  else if (numero == 73)
+  {
+    m8p.print("If You Can Print It, It Is Not Scarce.");
+  }
+  else if (numero == 74)
+  {
+    m8p.print("Your Bank Can Close, Your Wallet Cannot.");
+  }
+  else if (numero == 75)
+  {
+    m8p.print("The Market Is Volatile, But Inflation Is Certain.");
+  }
+  else if (numero == 76)
+  {
+    m8p.print("Mining Is Turning Electricity Into Money.");
+  }
+  else if (numero == 77)
+  {
+    m8p.print("Blockchain Does Not Ask Who You Are, Only If You Have The Key.");
+  }
+  else if (numero == 78)
+  {
+    m8p.print("The Financial Future Is Decentralized.");
+  }
+  else if (numero == 79)
+  {
+    m8p.print("Bitcoin Is Not Anonymous, But It Is Free.");
+  }
+  else if (numero == 80)
+  {
+    m8p.print("The First Bitcoin You Buy Is The Hardest One.");
+  }
+  else if (numero == 81)
+  {
+    m8p.print("Your Grandma Does Not Understand Bitcoin, But She Does Not Understand SWIFT Either.");
+  }
+  else if (numero == 82)
+  {
+    m8p.print("Easy Money Gets Printed, Bitcoin Gets Earned.");
+  }
+  else if (numero == 83)
+  {
+    m8p.print("A True Hodler Does Not Worry About The Dip.");
+  }
+  else if (numero == 84)
+  {
+    m8p.print("Bitcoin Wont Make You Rich Quick, But It Protects You From Getting Poor.");
+  }
+  else if (numero == 85)
+  {
+    m8p.print("If The Power Goes Out, Cash Does Not Work; Bitcoin Does.");
+  }
+  else if (numero == 86)
+  {
+    m8p.print("Banks Get Bailed Out, Bitcoiners Adapt.");
+  }
+  else if (numero == 87)
+  {
+    m8p.print("The Revolution Will Not Be Televised, It Will Be Mined.");
+  }
+  else if (numero == 88)
+  {
+    m8p.print("Bitcoin Is Not Printed, It Is Discovered.");
+  }
+  else if (numero == 89)
+  {
+    m8p.print("Truth Is Immutable, Just Like The Blockchain.");
+  }
+  else if (numero == 90)
+  {
+    m8p.print("Bitcoin Is Not For Everyone, Only For Those Who Understand It.");
+  }
+  else if (numero == 91)
+  {
+    m8p.print("Your Bank Charges You To Hold Your Money, Bitcoin Does Not.");
+  }
+  else if (numero == 92)
+  {
+    m8p.print("Transactions Are Cheap Until The Bank Charges A Fee.");
+  }
+  else if (numero == 93)
+  {
+    m8p.print("Bitcoin Has No Borders, But Banks Do.");
+  }
+  else if (numero == 94)
+  {
+    m8p.print("It Is Not Too Late, It Is Just More Expensive Than Yesterday.");
+  }
+  else if (numero == 95)
+  {
+    m8p.print("Bitcoin Needs No Bailouts, Only Time.");
+  }
+  else if (numero == 96)
+  {
+    m8p.print("The Price Is Not Important, Adoption Is.");
+  }
+  else if (numero == 97)
+  {
+    m8p.print("The Network Effect Makes Bitcoin Stronger Every Day.");
+  }
+  else if (numero == 98)
+  {
+    m8p.print("Centralized Money Is A Tool Of Control.");
+  }
+  else if (numero == 99)
+  {
+    m8p.print("Bitcoin Is An Experiment That Works.");
+  }
+  else if (numero == 100)
+  {
+    m8p.print("It Is Not Magic, It Is Math.");
+  }
   m8p.setCursor(128, 160);
   m8p.setTextSize(1);
   m8p.print(mineria.currentHashRate + " KH/s");
@@ -6732,7 +7270,7 @@ void tDisplay_m8axScreenMegaNerd(unsigned long mElapsed)
   m8p.setTextColor(colors[colorI]);
   m8p.print("+-/Ops_Simp/Seg");
   m8p.setTextColor(TFT_WHITE);
-  uint64_t opsseg = (uint64_t)(hashRa * 1000) * 2560;
+  uint64_t opsseg = (uint64_t)(hashRa * 1000) * 5300;
   m8p.setCursor(4, 75);
   m8p.print((unsigned long long)opsseg);
   m8p.setCursor(4, 90);
@@ -6748,7 +7286,7 @@ void tDisplay_m8axScreenMegaNerd(unsigned long mElapsed)
   m8p.setTextColor(colors[colorI]);
   m8p.print("GOPS");
   m8p.setTextColor(TFT_WHITE);
-  float gops = ((hashRa * 1000) * 2560) / 1e9f;
+  float gops = ((hashRa * 1000) * 5300) / 1e9f;
   m8p.setCursor(4, 125);
   m8p.print(gops);
   m8p.setTextColor(colors[colorI]);
@@ -6766,7 +7304,7 @@ void tDisplay_m8axScreenMegaNerd(unsigned long mElapsed)
   m8p.setTextColor(colors[colorI]);
   m8p.print("MOPS");
   m8p.setTextColor(TFT_WHITE);
-  float Mops = ((hashRa * 1000) * 2560) / 1000000;
+  float Mops = ((hashRa * 1000) * 5300) / 1000000;
   m8p.setCursor(230, 50);
   char bufferrr[20];             // Buffer para almacenar el número formateado
   dtostrf(Mops, 8, 6, bufferrr); // (valor, ancho mínimo, decimales, buffer)
@@ -6775,7 +7313,7 @@ void tDisplay_m8axScreenMegaNerd(unsigned long mElapsed)
   m8p.setTextColor(colors[colorI]);
   m8p.print("TOPS");
   m8p.setTextColor(TFT_WHITE);
-  float Tops = ((hashRa * 1000) * 2560) / 1e12f;
+  float Tops = ((hashRa * 1000) * 5300) / 1e12f;
   m8p.setCursor(230, 75);
   char bufferr[20];
   dtostrf(Tops, 8, 6, bufferr);
@@ -6968,8 +7506,8 @@ void tDisplay_granHash(unsigned long mElapsed)
   m8p.print(variacion1dia);
   m8p.setCursor(255, 149);
   m8p.print(variacion1semana);
-  m8p.setCursor(28, 125);
-  m8p.print("          BARRA DE HASH/S 0-400");
+  m8p.setCursor(31, 125);
+  m8p.print("         BARRA DE HASH/S 0-1000");
   cuentita++;
   if (cuentita == 15)
   {
@@ -7003,11 +7541,11 @@ void tDisplay_granHash(unsigned long mElapsed)
   longitud_pintada = (longitud_total * (segundosDelAno / 60)) / (segundosTotalesDelAno / 60);
   colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
   m8BarraR(X_INICIO, Y_POS - 1, longitud_total + 1, 7, longitud_pintada, TFT_DARKGREY, colors[colorI]);
-  X_INICIO = 87;
-  X_FINAL = 213;
+  X_INICIO = 84; // debajo de la B de "BARRA DE HASH/S 0-1000" ( x = 31 + 9 espacios * 6 = 85 ), 1 px menos como siempre
+  X_FINAL = 216;
   Y_POS = 135;
   longitud_total = X_FINAL - X_INICIO;
-  longitud_pintada = (longitud_total * mineria.currentHashRate.toDouble()) / 400.00;
+  longitud_pintada = (longitud_total * mineria.currentHashRate.toDouble()) / 1000.00;
   if (longitud_pintada > longitud_total)
     longitud_pintada = longitud_total;
   if (longitud_pintada < 0)
@@ -7054,12 +7592,12 @@ void tDisplay_hashGigante(unsigned long mElapsed)
   bool repintar = hasChangedScreen;
   hasChangedScreen = false;
 
-  // Hashrate sin decimales, máximo 3 dígitos
+  // Hashrate sin decimales, máximo 4 dígitos
   int hr = (int)mineria.currentHashRate.toFloat();
   if (hr < 0)
     hr = 0;
-  if (hr > 999)
-    hr = 999;
+  if (hr > 9999)
+    hr = 9999;
 
   unsigned long seg = millis() / 1000;
 
@@ -7071,11 +7609,18 @@ void tDisplay_hashGigante(unsigned long mElapsed)
     hashgSeg = seg;
     hashgUltimo = hr;
 
-    char txt[4];
-    snprintf(txt, sizeof(txt), HASHG_CEROS ? "%03d" : "%d", hr);
+    char txt[6];
+    snprintf(txt, sizeof(txt), (hr > 999 || !HASHG_CEROS) ? "%d" : "%03d", hr);
     int n = strlen(txt);
 
-    const int S = HASHG_S;
+    static int hashgN = 0;
+    if (n != hashgN) // al pasar de 3 a 4 cifras (o al revés) se repinta todo
+    {
+      repintar = true;
+      hashgN = n;
+    }
+
+    const int S = (n > 3) ? 13 : HASHG_S; // 4 cifras: 23 columnas x 13 = 299 px
     int ancho = (n * 6 - 1) * S;
     int x0 = (320 - ancho) / 2; // centrado en horizontal
     int y0 = (170 - 7 * S) / 2; // centrado en vertical
@@ -8812,7 +9357,7 @@ String cifrasTelegram()
   float pAc = tgCifAc * 100.0f / total;
   float pFa = tgCifFa * 100.0f / total;
 
-  String res = "... JUEGO " + String(tgCifJuego) + " DE LAS CIFRAS - ( 1 CADA 2H ) ...\n";
+  String res = "... JUEGO " + String(tgCifJuego) + " DE LAS CIFRAS - ( 1 CADA " + tgTextoMinutos(tgMinutos) + " ) ...\n";
   res += "Números -> ";
   for (int i = 0; i < CIF_MAX_NUMBERS; i++)
   {
@@ -17415,12 +17960,15 @@ void esp32_2432S028R_monedaYdado(unsigned long mElapsed)
   m8p.setCursor(46, 27);
   m8p.print("DE LA SUERTE");
 
-  // Hashrate con un decimal para escribirlo con letras: "350.12" -> parte entera 350 y decimales 12
+  // Hashrate con decimales para escribirlo con letras: "987.12" -> parte entera 987 y decimales 12
   String cadena = mineria.currentHashRate;
   cadena.replace(',', '.');
   int punto = cadena.indexOf('.');
   int parteEntera = (punto < 0) ? cadena.toInt() : cadena.substring(0, punto).toInt();
-  int parteDecimal = (punto < 0) ? 0 : cadena.substring(punto + 1).toInt();
+  String decimales = (punto < 0) ? String("") : cadena.substring(punto + 1);
+  int parteDecimal = decimales.toInt();
+  if (decimales.length() == 1) // desde 1000 KH/s el monitor da un solo decimal ( "1003.4" = .40, no .04 )
+    parteDecimal *= 10;
 
   if (dado != m8DadoPrev) // solo se borra el interior del dado y la letra de la moneda cuando CAMBIAN ( el contorno es siempre el mismo )
   {
@@ -19508,11 +20056,11 @@ void esp32_2432S028R_FlappyHashScreen(unsigned long mElapsed)
  *
  *   - Rejilla de papel de ECG: una línea vertical cada 5 minutos y líneas horizontales con su escala en KH/s
  *     ( la escala se ajusta sola a lo que haya minado en los últimos 30 minutos ).
- *   - Línea ámbar discontinua en ECG_UMBRAL ( 350 KH/s ). Por debajo es zona roja.
+ *   - Línea ámbar discontinua en ECG_UMBRAL ( 900 KH/s ). Por debajo es zona roja.
  *   - Trazo verde por encima del umbral y rojo por debajo, con relleno degradado debajo.
  *   - Barrido tipo monitor: un destello blanco con cola recorre el trazo de izquierda a derecha.
  *   - Punto en la última muestra que late, y un corazón arriba con los BPM ( BPM = KH/s x ECG_BPM_K,
- *     así que 350 KH/s son 70 BPM ).
+ *     así que 1000 KH/s son 70 BPM ).
  *   - Diagnóstico abajo: RITMO SINUSAL ( > umbral ), ARRITMIA! ( por debajo ) o ASISTOLIA!! ( 0 KH/s ).
  *   - Máximo y mínimo de los últimos 30 minutos.
  *
@@ -19531,8 +20079,8 @@ void esp32_2432S028R_FlappyHashScreen(unsigned long mElapsed)
 
 #define ECG_N 294         // muestras en pantalla = columnas del trazo ( 294 = 6 bloques de 49 px, 5 min cada uno )
 #define ECG_MS 6122       // ms entre muestras ( 294 x 6,122 s = 30 min )
-#define ECG_UMBRAL 350.0f // KH/s: por encima es "sano" ( verde ), por debajo "arritmia" ( rojo )
-#define ECG_BPM_K 0.2f    // BPM = KH/s x esto ( 350 KH/s -> 70 BPM )
+#define ECG_UMBRAL 900.0f // KH/s: por encima es "sano" ( verde ), por debajo "arritmia" ( rojo )
+#define ECG_BPM_K 0.07f   // BPM = KH/s x esto ( 1000 KH/s -> 70 BPM )
 #define ECG_PX 26         // x donde empieza el trazo ( a la izquierda va la escala )
 #define ECG_PY 20         // y donde empieza el trazo ( encima va la cabecera )
 #define ECG_PH 124        // alto del trazo
@@ -19787,11 +20335,11 @@ static void ecgEjes()
     if (abs(y - (ECG_PY + ecgYUmb)) < 8)
       continue; // no pisar la etiqueta del umbral
     snprintf(b, sizeof(b), "%d", (int)(ecgGV[g] + 0.5f));
-    tft.drawString(b, ECG_PX - 3, y);
+    tft.drawString(b, ECG_PX - 1, y);
   }
   snprintf(b, sizeof(b), "%d", (int)ECG_UMBRAL);
   tft.setTextColor(ECG_C_AMBAR, TFT_BLACK);
-  tft.drawString(b, ECG_PX - 3, ECG_PY + ecgYUmb);
+  tft.drawString(b, ECG_PX - 1, ECG_PY + ecgYUmb);
 
   const int yT = ECG_PY + ECG_PH + 1;
   tft.setTextDatum(TL_DATUM);
@@ -20586,7 +21134,7 @@ void esp32_2432S028R_Fractal3DScreen(unsigned long mElapsed)
  *  iluminado con 3 decimales. La luna se calcula en local, funciona aunque no haya internet.
  *  La salida y la puesta del sol van en la cabecera, entre la localidad y la hora.
  *
- *  Derecha: hashrate actual en grande ( verde > 300, amarillo > 0, rojo = 0 ), maximo, minimo,
+ *  Derecha: hashrate actual en grande ( verde > 900, amarillo > 0, rojo = 0 ), maximo, minimo,
  *  media de los ultimos minutos, shares, bloques validos, mejor dificultad, total de KH,
  *  plantillas, temperatura de la CPU, tiempo minando y una grafica con el hashrate de los
  *  ultimos 10 minutos ( se sigue rellenando aunque estes en otra pantalla ).
@@ -21078,7 +21626,9 @@ void esp32_2432S028R_WeatherScreen(unsigned long mElapsed)
   else
     snprintf(b, sizeof(b), "SOL^--:-- v--:--");
   wxPut(27, 124, 0, 96, 1, TFT_GOLD, b);
-  if (wxd.ok)
+  if ((ti.tm_sec / 5) % 2)
+    snprintf(b, sizeof(b), "OPEN-METEO.COM");
+  else if (wxd.ok)
     snprintf(b, sizeof(b), "ACT %lum", (ahora - wxd.tFetch) / 60000UL);
   else
     snprintf(b, sizeof(b), "ACT --");
@@ -21172,7 +21722,7 @@ void esp32_2432S028R_WeatherScreen(unsigned long mElapsed)
 
   // Columna del minero
   float hash = mineria.currentHashRate.toFloat();
-  uint16_t chash = hash > 300 ? TFT_GREEN : (hash > 0 ? TFT_YELLOW : TFT_RED);
+  uint16_t chash = hash > 900 ? TFT_GREEN : (hash > 0 ? TFT_YELLOW : TFT_RED);
   snprintf(b, sizeof(b), "%.1f", hash);
   wxPut(17, 166, 20, 102, hash >= 1000 ? 2 : 3, chash, b);
   wxPut(18, 318, 28, 48, 2, TFT_WHITE, "KH/s", TR_DATUM);
@@ -21181,7 +21731,7 @@ void esp32_2432S028R_WeatherScreen(unsigned long mElapsed)
   float avg;
   wxStats(lo, hi, avg);
   char mn[12];
-  if (minkh >= 1000.0f)
+  if (minkh >= 100000.0f) // todavía sin muestra ( valor inicial de minkh )
     strcpy(mn, "--");
   else
     snprintf(mn, sizeof(mn), "%.1f", minkh);
@@ -21196,7 +21746,7 @@ void esp32_2432S028R_WeatherScreen(unsigned long mElapsed)
   wxPut(21, 166, 68, 152, 1, TFT_CYAN, b);
   snprintf(b, sizeof(b), "MEJOR DIF %.14s", mineria.bestDiff.c_str());
   wxPut(22, 166, 78, 152, 1, TFT_GOLD, b);
-  snprintf(b, sizeof(b), "TOTAL %.10s KH", mineria.totalKHashes.c_str());
+  snprintf(b, sizeof(b), "TOTAL %.14s KH", mineria.totalKHashes.c_str());
   wxPut(23, 166, 88, 152, 1, TFT_WHITE, b);
   snprintf(b, sizeof(b), "PLANT %.6s  CPU %.4sC", mineria.templates.c_str(), mineria.temp.c_str());
   wxPut(24, 166, 98, 152, 1, TFT_ORANGE, b);
@@ -27114,9 +27664,9 @@ static void liberaPantallasMem()
 
 // ---- Envío de Telegram en pantallas pesadas ----
 // Pantallas ligeras entre las que se elige al aparcar para enviar el Telegram
-static const int TG_PANTALLAS_LIGERAS[] = {44, 43, 9, 5, 12, 36, 4, 25}; // Gracias, QR Bitcoin, Reloj Rico/No Rico, Astronomía, Calendario, Acuario, Estación Meteorológica, Pong
+static const int TG_PANTALLAS_LIGERAS[] = {46, 45, 10, 6, 13, 38, 5, 27}; // Gracias, QR Bitcoin, Reloj Rico/No Rico, Astronomía, Calendario, Acuario, Estación Meteorológica, Pong
 #define TG_NUM_LIGERAS ((int)(sizeof(TG_PANTALLAS_LIGERAS) / sizeof(TG_PANTALLAS_LIGERAS[0])))
-static int tgPantallaLigera = 44;   // la elegida en cada envío
+static int tgPantallaLigera = 46;   // la elegida en cada envío
 #define TG_ESPERA_VUELTA_MS 10000UL // espera tras enviar, antes de volver a la pesada
 static bool tgEsperandoVuelta = false;
 static unsigned long tgVueltaMs = 0;
@@ -27334,6 +27884,12 @@ void analiCadaSegundo(unsigned long frame)
   {
     BOT_TOKEN = Settings.botTelegram;    // Bot De Telegram
     CHAT_ID = Settings.ChanelIDTelegram; // ID Del Canal De Telegram
+    BOT_TOKEN.trim();
+    CHAT_ID.trim();
+    if (BOT_TOKEN.length() == 0)
+      BOT_TOKEN = "NO CONFIGURADO";
+    if (CHAT_ID.length() == 0)
+      CHAT_ID = "NO CONFIGURADO";
     zonilla = Settings.Timezone;
     startTime = (epochTime > 1700000000UL) ? epochTime : 0; // Guardar el tiempo de inicio cuando el dispositivo arranca
   }
@@ -27366,9 +27922,34 @@ void analiCadaSegundo(unsigned long frame)
 
   migaPantalla = (uint8_t)currentDisplayDriver->current_cyclic_screen;
 
-  // Si ya ha pasado el tiempo de arranque mínimo (por ejemplo, 10 minutos) y han pasado 2 horas desde el último mensaje de Telegram
+  // Intervalo cambiado desde la web: la cuenta empieza de nuevo desde ahora
+  if (tgIntervaloCambiado)
+  {
+    tgIntervaloCambiado = false;
+    interval = tgMinutos * 60UL;
+    lastTelegramEpochTime = epochTime;
+    fallosSeguidos = 0;
+    sdGuardadoCiclo = false;
+    if (tgPantallaVuelta >= 0 && !tgEsperandoVuelta) // estaba aparcado para enviar: vuelve a su pantalla
+    {
+      tgEsperandoVuelta = true;
+      tgVueltaMs = millis();
+    }
+    Serial.printf("M8AX - Telegram / SD Ahora Cada %u Minutos\n", (unsigned)tgMinutos);
+  }
 
-  bool tocaEnviar = startTime > 0 && epochTime - startTime >= minStartupTime && epochTime - lastTelegramEpochTime >= interval;
+  // En los meses de cambio de hora se comprueba la zona horaria de madrugada ( 0 a 5 h ) cada 2 horas, se envíe o no
+  static uint32_t tzMs = 0;
+  if ((mes == 3 || mes == 4 || mes == 9 || mes == 10 || mes == 11) && millis() - tzMs >= 7200000UL && horita >= 0 && horita <= 5)
+  {
+    tzMs = millis();
+    ajustarZonaHoraria();
+    epochTime = timeClient.getEpochTime();
+  }
+
+  // Se envía cuando ha pasado el intervalo elegido desde el arranque y desde el último mensaje
+
+  bool tocaEnviar = startTime > 0 && epochTime - startTime >= interval && epochTime - lastTelegramEpochTime >= interval;
 
   // Que hay que hacer en este ciclo: Telegram si el bot esta configurado y/o grabar en la SD si hay tarjeta puesta.
   // La tarjeta se comprueba una sola vez por ciclo, sin montarla. Si no hay ninguna de las dos cosas no se hace nada.
@@ -27416,16 +27997,9 @@ void analiCadaSegundo(unsigned long frame)
   }
   if (tocaEnviar)
   {
-    // Ajustar la zona horaria si es necesario
-    if ((mes == 3 || mes == 4 || mes == 9 || mes == 10 || mes == 11) && horita >= 0 && horita <= 5)
-    {
-      ajustarZonaHoraria();
-      epochTime = timeClient.getEpochTime();
-    }
     obtenerLocYTemp();
     obtenerVariacionesBTC(variacion1dia, variacion1semana);
     // Verificar si los datos de Telegram están configurados
-    static int fallosSeguidos = 0;
     // libera la RAM de la pantalla actual antes de la conexión segura
     liberaPantallasMem();
     migaEnvio = 1;
@@ -27452,7 +28026,7 @@ void analiCadaSegundo(unsigned long frame)
     {
       fallosSeguidos = 0;
       sdGuardadoCiclo = false;
-      lastTelegramEpochTime = epochTime; // 4 fallos seguidos: espera las 2 horas normales
+      lastTelegramEpochTime = epochTime; // 4 fallos seguidos: espera el intervalo normal
     }
   }
 
@@ -27583,7 +28157,753 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
   }
 }
 
-CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_HalvingScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4, esp32_2432S028R_MensajeScreen};
+/****************************************************************************************************************
+ *
+ *   Escrito por: M8AX
+ *
+ *   Descripción: GRÁFICA BTC 24H - Pantalla para ESP32_2432S028R
+ *   -----------------------------------------------------------------------
+ *
+ *   La gráfica del precio de Bitcoin de las últimas 24 horas ( 96 velas de 15 minutos de Binance ).
+ *   Línea verde si en 24 h ha subido, roja si ha bajado, con relleno degradado debajo, rejilla con la escala
+ *   en USDT, una raya cada 6 horas y un punto blanco en el último precio.
+ *
+ *   Abajo: variación en 24 h ( % ) y el rango ( mínimo - máximo ) en miles.
+ *
+ *   Memoria: casi nada. Un array fijo de 96 precios ( 384 bytes ) y nada en el heap: la respuesta de Binance
+ *   ( unos 13 KB de texto ) NO se guarda, se lee en trocitos de 128 bytes y solo se apunta el precio de cierre
+ *   de cada vela. Sin sprites: se pinta columna a columna directo a la pantalla, como la del ECG.
+ *   La petición es la misma de siempre ( HTTPS a Binance ), así que el pico de RAM es el mismo que el de los
+ *   precios de la barra de abajo. Se pide al entrar en la pantalla y como mucho cada 5 minutos.
+ *
+ *   Para activarla:
+ *     1) Pegar este bloque justo antes del array esp32_2432S028RCyclicScreens[].
+ *     2) Añadir esp32_2432S028R_BTCGraficaScreen al array ( antes de esp32_2432S028R_MensajeScreen, que tiene
+ *        que seguir siendo la última ).
+ *     3) Añadir a WEB_PANT[], en esa misma posición:
+ *          "Gráfica BTC - Precio De Bitcoin De Las Últimas 24 Horas"
+ *
+ *   VERSIÓN PA / NO PA: es el mismo código. Solo cambia la línea M47_AUTO de abajo:
+ *     1 = versión PA ( con cambio automático de pantalla cada minuto )
+ *     0 = versión no PA ( sin esa parte )
+ *
+ ****************************************************************************************************************/
+
+#define M47_AUTO 0 // <<< 1 = PA, 0 = no PA
+
+#define BTCG_N 96                 // velas = 24 h de 15 min
+#define BTCG_PX 38                // x donde empieza el trazo ( a la izquierda va la escala )
+#define BTCG_PW 280               // ancho del trazo
+#define BTCG_PY 22                // y donde empieza el trazo ( encima va la cabecera )
+#define BTCG_PH 110               // alto del trazo
+#define BTCG_SLICE_MS 5000        // tandas largas, como en las demás
+#define BTCG_REFRESCO_MS 300000UL // cada cuánto se piden velas nuevas ( 5 min )
+#define BTCG_REINTENTO_MS 20000UL // si falla, reintenta a los 20 s
+
+#define BTCG_HASH_X 94      // x del hashrate ( justo despues de "BTC 24H", que acaba en x = 88 )
+#define BTCG_HASH_W 114     // ancho reservado al hashrate ( x 92..205 )
+#define BTCG_PREC_W 108     // ancho reservado al precio ( 9 caracteres a 12 px: "$20000000" ), desde x = 208
+#define BTCG_C_VERDE 0x5FEA // sube
+#define BTCG_C_ROJO 0xFA28  // baja
+#define BTCG_C_AMBAR 0xFD20 // textos destacados
+#define BTCG_C_GRIDH 0x0140 // rejilla horizontal
+#define BTCG_C_GRIDV 0x0260 // rejilla vertical ( cada 6 h )
+#define BTCG_C_GRIS 0x7BEF  // textos pequeños
+
+static float btcgC[BTCG_N]; // precios de cierre, de la más vieja a la más nueva
+static uint8_t btcgNum = 0; // cuántas velas hay ( 0 = todavía nada )
+static unsigned long btcgUltIntento = 0;
+static bool btcgInit = false;
+
+static int16_t btcgY[BTCG_PW]; // fila de cada columna ( 0 = arriba )
+static int16_t btcgYUlt = 0;   // fila del último precio
+static int16_t btcgGY[8];      // filas de la rejilla horizontal
+static float btcgGV[8];        // valor de cada fila
+static uint8_t btcgNG = 0;
+static float btcgMin = 0, btcgMax = 0;
+static bool btcgSube = true;
+
+// Pide las velas a Binance y apunta solo el cierre de cada una ( 5º campo ). No guarda la respuesta.
+// Formato: [[tiempo,"abre","max","min","cierra","vol",tiempo,"vol",n,"v","v","0"],[...],...]
+static bool btcgPide()
+{
+  if (WiFi.status() != WL_CONNECTED)
+    return false;
+
+  const char *hosts[] = {"https://api.binance.com", "https://data-api.binance.vision"};
+  for (int h = 0; h < 2; h++)
+  {
+    WiFiClientSecure client;
+    client.setInsecure();
+    HTTPClient http;
+    http.useHTTP10(true); // sin "chunked": el cuerpo llega tal cual
+    http.setTimeout(4000);
+    http.setConnectTimeout(3000);
+    String url = String(hosts[h]) + "/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=" + String(BTCG_N);
+    if (!http.begin(client, url))
+      continue;
+    Serial.printf("M8AX - Gráfica BTC: Pidiendo Velas ( Heap Libre %u | Max Bloque %u )\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    int code = http.GET();
+    if (code != HTTP_CODE_OK)
+    {
+      Serial.printf("M8AX - Error HTTP Binance ( Gráfica BTC, %s ): %d\n", hosts[h], code);
+      http.end();
+      continue;
+    }
+
+    WiFiClient *s = http.getStreamPtr();
+    float nuevo[BTCG_N];
+    int n = 0, prof = 0, campo = 0;
+    bool comillas = false;
+    char num[24];
+    int nl = 0;
+    unsigned long ultDato = millis();
+    uint8_t buf[128];
+    while (n < BTCG_N && (http.connected() || s->available()) && millis() - ultDato < 4000)
+    {
+      int disp = s->available();
+      if (disp <= 0)
+      {
+        delay(2);
+        continue;
+      }
+      int leidos = s->readBytes(buf, disp > (int)sizeof(buf) ? (int)sizeof(buf) : disp);
+      if (leidos <= 0)
+        continue;
+      ultDato = millis();
+      for (int i = 0; i < leidos && n < BTCG_N; i++)
+      {
+        char c = (char)buf[i];
+        if (comillas)
+        {
+          if (c == '"')
+          {
+            comillas = false;
+            if (campo == 4 && prof == 2 && nl > 0)
+            {
+              num[nl] = 0;
+              nuevo[n++] = (float)atof(num);
+            }
+          }
+          else if (campo == 4 && prof == 2 && nl < (int)sizeof(num) - 1)
+            num[nl++] = c;
+          continue;
+        }
+        if (c == '"')
+        {
+          comillas = true;
+          nl = 0;
+        }
+        else if (c == '[')
+        {
+          prof++;
+          if (prof == 2)
+            campo = 0;
+        }
+        else if (c == ']')
+          prof--;
+        else if (c == ',' && prof == 2)
+          campo++;
+      }
+    }
+    http.end();
+
+    if (n >= 60) // con menos de 60 velas algo ha ido mal
+    {
+      for (int i = 0; i < n; i++)
+        btcgC[i] = nuevo[i];
+      btcgNum = (uint8_t)n;
+      Serial.printf("M8AX - Gráfica BTC: %d Velas, Último Cierre %.2f ( Heap Libre %u )\n", n, btcgC[n - 1], (unsigned)ESP.getFreeHeap());
+      return true;
+    }
+    Serial.printf("M8AX - Gráfica BTC: Respuesta Incompleta ( %d Velas )\n", n);
+  }
+  return false;
+}
+
+static int btcgFila(float v, float lo, float hi)
+{
+  int y = (int)lroundf((BTCG_PH - 1) - (v - lo) / (hi - lo) * (BTCG_PH - 1));
+  return y < 0 ? 0 : (y > BTCG_PH - 1 ? BTCG_PH - 1 : y);
+}
+
+static uint16_t btcgMezcla(uint16_t a, uint16_t b, uint8_t t) // t = 0 -> a, 255 -> b
+{
+  int ra = (a >> 11) & 31, ga = (a >> 5) & 63, ba = a & 31;
+  int rb = (b >> 11) & 31, gb = (b >> 5) & 63, bb = b & 31;
+  int r = ra + ((rb - ra) * t) / 255;
+  int g = ga + ((gb - ga) * t) / 255;
+  int bl = ba + ((bb - ba) * t) / 255;
+  return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+// Escala ( redondeada para que las etiquetas no bailen ), rejilla y fila de cada columna
+static void btcgEscala()
+{
+  float dmin = btcgC[0], dmax = btcgC[0];
+  for (int i = 1; i < btcgNum; i++)
+  {
+    if (btcgC[i] < dmin)
+      dmin = btcgC[i];
+    if (btcgC[i] > dmax)
+      dmax = btcgC[i];
+  }
+  btcgMin = dmin;
+  btcgMax = dmax;
+  btcgSube = (btcgC[btcgNum - 1] >= btcgC[0]);
+
+  float lo = dmin, hi = dmax;
+  if (hi - lo < 20)
+  {
+    float m = (lo + hi) / 2;
+    lo = m - 10;
+    hi = m + 10;
+  }
+  float margen = (hi - lo) * 0.08f;
+  lo -= margen;
+  hi += margen;
+  if (lo < 0)
+    lo = 0;
+
+  static const float pasos[] = {10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 50000};
+  float paso = 50000;
+  for (unsigned i = 0; i < sizeof(pasos) / sizeof(pasos[0]); i++)
+    if ((hi - lo) / pasos[i] <= 5)
+    {
+      paso = pasos[i];
+      break;
+    }
+
+  btcgNG = 0; // el rango se ajusta a los datos; solo las rayas de la rejilla van en números redondos
+  for (float g = ceilf(lo / paso) * paso; g <= hi && btcgNG < 8; g += paso)
+  {
+    btcgGV[btcgNG] = g;
+    btcgGY[btcgNG] = btcgFila(g, lo, hi);
+    btcgNG++;
+  }
+
+  for (int c = 0; c < BTCG_PW; c++) // cada columna interpola entre dos velas
+  {
+    float pos = (float)c * (btcgNum - 1) / (BTCG_PW - 1);
+    int i = (int)pos;
+    if (i >= btcgNum - 1)
+      i = btcgNum - 2;
+    float f = pos - i;
+    float v = btcgC[i] + (btcgC[i + 1] - btcgC[i]) * f;
+    btcgY[c] = btcgFila(v, lo, hi);
+  }
+  btcgYUlt = btcgFila(btcgC[btcgNum - 1], lo, hi);
+}
+
+// Pinta una columna entera ( fondo, relleno, rejilla, trazo y punto ) y la manda de un golpe
+static void btcgPintaCol(int c)
+{
+  uint16_t col[BTCG_PH];
+  const int yc = btcgY[c];
+  const uint16_t core = btcgSube ? BTCG_C_VERDE : BTCG_C_ROJO;
+  const uint16_t A = btcgSube ? 0x03A0 : 0x4800;
+  const uint16_t B = btcgSube ? 0x0240 : 0x3000;
+  const uint16_t C = btcgSube ? 0x0120 : 0x1800;
+
+  for (int i = 0; i < BTCG_PH; i++)
+    col[i] = 0x0000;
+  for (int i = yc; i < BTCG_PH; i++) // relleno degradado debajo del trazo
+    col[i] = (i - yc < 8) ? A : ((i - yc < 28) ? B : C);
+
+  if ((c % 3) == 0)
+    for (int g = 0; g < btcgNG; g++)
+      col[btcgGY[g]] = BTCG_C_GRIDH;
+  for (int k = 0; k < 4; k++) // una raya cada 6 h
+    if (c == (k * 24 * (BTCG_PW - 1)) / (BTCG_N - 1))
+      for (int i = 0; i < BTCG_PH; i += 3)
+        col[i] = BTCG_C_GRIDV;
+  if ((c % 6) < 3)
+    col[btcgYUlt] = btcgMezcla(core, 0x0000, 140); // línea tenue al último precio
+
+  int y0 = yc, y1 = yc; // trazo: tramo vertical que une con las columnas vecinas, sin huecos
+  if (c > 0)
+    y0 = (btcgY[c - 1] + yc) / 2;
+  if (c < BTCG_PW - 1)
+    y1 = (yc + btcgY[c + 1]) / 2;
+  int a = y0 < y1 ? y0 : y1;
+  int b = y0 > y1 ? y0 : y1;
+  if (yc < a)
+    a = yc;
+  if (yc > b)
+    b = yc;
+  uint16_t brillo = btcgMezcla(core, 0x0000, 170);
+  for (int i = a - 1; i <= b + 1; i++)
+    if (i >= 0 && i < BTCG_PH)
+      col[i] = (i >= a && i <= b) ? core : brillo;
+
+  if (c >= BTCG_PW - 6) // punto blanco en el último precio
+  {
+    const int dx = c - (BTCG_PW - 1);
+    for (int i = btcgYUlt - 4; i <= btcgYUlt + 4; i++)
+      if (i >= 0 && i < BTCG_PH && dx * dx + (i - btcgYUlt) * (i - btcgYUlt) <= 9)
+        col[i] = 0xFFFF;
+  }
+
+  tft.startWrite();
+  tft.setAddrWindow(BTCG_PX + c, BTCG_PY, 1, BTCG_PH);
+  tft.pushColors(col, BTCG_PH, true);
+  tft.endWrite();
+}
+
+// Escala a la izquierda y marcas de tiempo debajo del trazo
+static void btcgEjes()
+{
+  char b[16];
+  tft.fillRect(0, BTCG_PY, BTCG_PX, BTCG_PH, TFT_BLACK);
+  tft.fillRect(0, BTCG_PY + BTCG_PH + 1, 320, 8, TFT_BLACK);
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(1);
+  tft.setTextPadding(0);
+
+  tft.setTextDatum(MR_DATUM);
+  tft.setTextColor(BTCG_C_GRIS, TFT_BLACK);
+  for (int g = 0; g < btcgNG; g++)
+  {
+    snprintf(b, sizeof(b), "%d", (int)(btcgGV[g] + 0.5f));
+    tft.drawString(b, BTCG_PX - 2, BTCG_PY + btcgGY[g]);
+  }
+
+  const int yT = BTCG_PY + BTCG_PH + 1;
+  tft.setTextDatum(TL_DATUM);
+  tft.drawString("-24h", BTCG_PX, yT);
+  tft.drawString("-12h", BTCG_PX + (BTCG_PW / 2) - 12, yT);
+  tft.setTextDatum(TR_DATUM);
+  tft.drawString("AHORA", BTCG_PX + BTCG_PW, yT);
+  tft.setTextDatum(TL_DATUM);
+}
+
+// Hashrate del minero justo detras de "BTC 24H". Solo se repinta si cambia el texto.
+static char btcgHashTxt[12] = "";
+static void btcgHash(bool forzar)
+{
+  float h = mineria.currentHashRate.toFloat();
+  char t[12];
+  if (h < 1000.0f)
+    snprintf(t, sizeof(t), "%.2f", h);
+  else
+    snprintf(t, sizeof(t), "%.1f", h);
+  if (!forzar && strcmp(t, btcgHashTxt) == 0)
+    return;
+  strncpy(btcgHashTxt, t, sizeof(btcgHashTxt) - 1);
+  btcgHashTxt[sizeof(btcgHashTxt) - 1] = 0;
+
+  tft.fillRect(BTCG_HASH_X - 2, 0, BTCG_HASH_W, 19, TFT_BLACK);
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextSize(2);
+  tft.setTextColor(TFT_GREEN, TFT_BLACK);
+  tft.drawString(t, BTCG_HASH_X, 2);
+  int w = tft.textWidth(t);
+  tft.setTextSize(1);
+  tft.setTextColor(BTCG_C_GRIS, TFT_BLACK);
+  tft.drawString("KH/s", BTCG_HASH_X + w + 2, 9);
+  tft.setTextSize(2);
+}
+
+static void btcgCabecera(const char *precio, uint16_t col)
+{
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(2);
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(TFT_CYAN, TFT_BLACK);
+  tft.drawString("BTC 24H", 4, 2);
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(col, TFT_BLACK);
+  tft.setTextPadding(BTCG_PREC_W);
+  tft.drawString(precio, 316, 2);
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+  tft.drawFastHLine(0, 19, 320, 0x0410);
+  btcgHash(true);
+}
+
+static void btcgHud(const char *izq, uint16_t colIzq, const char *der)
+{
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(2);
+  tft.setTextPadding(150);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(colIzq, TFT_BLACK);
+  tft.drawString(izq, 4, 153);
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString(der, 316, 153);
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+}
+
+static void btcgMensaje(const char *txt)
+{
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(2);
+  tft.setTextPadding(0);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(BTCG_C_AMBAR, TFT_BLACK);
+  tft.drawString(txt, 160, BTCG_PY + BTCG_PH / 2);
+  tft.setTextDatum(TL_DATUM);
+}
+
+// Repinta todo: trazo, ejes, cabecera y textos de abajo
+static void btcgPintaTodo()
+{
+  if (btcgNum < 2)
+  {
+    btcgCabecera("---", BTCG_C_GRIS);
+    btcgMensaje("SIN DATOS DE BINANCE");
+    return;
+  }
+  btcgEscala();
+  for (int c = 0; c < BTCG_PW; c++)
+    btcgPintaCol(c);
+  btcgEjes();
+
+  const uint16_t col = btcgSube ? BTCG_C_VERDE : BTCG_C_ROJO;
+  const float ult = btcgC[btcgNum - 1];
+  char p[24], izq[24], der[24];
+  snprintf(p, sizeof(p), "$%d", (int)(ult + 0.5f));
+  btcgCabecera(p, col);
+  float var = (btcgC[0] > 0) ? (ult - btcgC[0]) * 100.0f / btcgC[0] : 0;
+  snprintf(izq, sizeof(izq), "24H %+.2f%%", var);
+  snprintf(der, sizeof(der), "%.1fk-%.1fk", btcgMin / 1000.0f, btcgMax / 1000.0f);
+  btcgHud(izq, col, der);
+}
+
+void esp32_2432S028R_BTCGraficaScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed);
+  Serial.printf("M8AX - %s >>> Completados %s Share(s), %s Khashes, Prom. Hashrate %s KH/s %s°\n",
+                mineria.currentTime.c_str(), mineria.completedShares.c_str(), mineria.totalKHashes.c_str(), mineria.currentHashRate.c_str(), mineria.temp.c_str());
+
+  bool redraw = hasChangedScreen;
+  if (!btcgInit)
+  {
+    btcgInit = true;
+    redraw = true;
+  }
+  if (redraw)
+    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
+
+  // Velas nuevas: al entrar si no hay ( o si son viejas ) y luego como mucho cada 5 min
+  const unsigned long espera = (btcgNum > 0) ? BTCG_REFRESCO_MS : BTCG_REINTENTO_MS;
+  if (btcgUltIntento == 0 || millis() - btcgUltIntento >= espera)
+  {
+    if (btcgNum == 0)
+    {
+      btcgMensaje("CARGANDO...");
+    }
+    btcgUltIntento = millis();
+    btcgPide();
+    redraw = true;
+  }
+  if (redraw)
+  {
+    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
+    btcgPintaTodo();
+  }
+  printPoolData(); // pie de las criptos ( solo se repinta cuando toca )
+  hasChangedScreen = false;
+
+  unsigned long start = millis();
+  unsigned long lastTouchChk = 0;
+  manejandoLeds(mineria.currentHashRate.toFloat());
+
+  while (millis() - start < BTCG_SLICE_MS)
+  {
+    unsigned long now = millis();
+
+    // ---- Tactil ( misma logica que esp32_2432S028R_DoLedStuff ) ----
+    if (now - lastTouchChk >= 40 && now - previousTouchMillis >= 500)
+    {
+      lastTouchChk = now;
+      int16_t t_x, t_y;
+      if (touch.getXY(t_x, t_y))
+      {
+        previousTouchMillis = now;
+#if M47_AUTO
+        autoPantallas = false;
+#endif
+        bloqueAvisoActivo = false;
+        if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
+        {
+          cartelNoToques();
+          hasChangedScreen = true;
+        }
+        else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
+        {
+          esp32_2432S028R_AlternateScreenState();
+        }
+        else if (t_x > 160)
+        {
+          currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+        }
+        else
+        {
+          currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->current_cyclic_screen - 1;
+          if (currentDisplayDriver->current_cyclic_screen < 0)
+            currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->num_cyclic_screens - 1;
+        }
+        break;
+      }
+    }
+
+#if M47_AUTO
+    // Cambio automático cada 1 minuto
+    if (autoPantallas && millis() - lastAutoChange >= 60000UL)
+    {
+      currentDisplayDriver->current_cyclic_screen =
+          (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+      lastAutoChange = millis();
+      break;
+    }
+#endif
+
+    // ---- Hashrate (cada segundo) ----
+    static unsigned long btcgUltHash = 0;
+    if (now - btcgUltHash >= 1000)
+    {
+      btcgUltHash = now;
+      mineria = getMiningData(mElapsed);
+      btcgHash(false);
+    }
+
+    manejandoLeds(mineria.currentHashRate.toFloat());
+    actualizaLeds();
+    webAtender();
+    delay(10);
+  }
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+
+  cuentita++;
+  if (cuentita == 15)
+  {
+    ajustarZonaHoraria(), obtenerLocYTemp();
+    obtenerVariacionesBTC(variacion1dia, variacion1semana);
+  }
+}
+
+/****************************************************************************************************************
+ *
+ *   Escrito por: M8AX
+ *
+ *   Descripción: PRECIOS CRIPTO - Pantalla para ESP32_2432S028R
+ *   -----------------------------------------------------------------------
+ *
+ *   Los 18 precios de Binance de la barra de abajo, todos a la vez: 3 columnas x 6 filas, una celda por moneda
+ *   con el símbolo, el precio en USDT y una flecha verde si ha subido o naranja si ha bajado en la última
+ *   petición ( el marco de la celda toma el mismo color ). Arriba, a la izquierda, va el título ( si todavía no ha
+ *   llegado ningún precio desde el arranque avisa con "ESPERANDO PRECIOS..." ), después la hora con segundos y,
+ *   pegado a la derecha, el hashrate.
+ *
+ *   No pide nada a Binance por su cuenta: usa los mismos criptos[] que rellena printPoolData() ( la barra de
+ *   abajo ) como mucho cada 5 minutos, así que no gasta red ni RAM extra. Sin sprites y sin heap: pinta directo
+ *   en la pantalla y solo repinta las celdas cuyo precio o flecha han cambiado.
+ *
+ *   LEDs: igual que en la pantalla del minero ( manejandoLeds() con el hashrate; el parpadeo lo hace
+ *   actualizaLeds() desde DoLedStuff ).
+ *
+ *   Para activarla:
+ *     1) Pegar este bloque justo antes del array esp32_2432S028RCyclicScreens[].
+ *     2) Añadir esp32_2432S028R_PreciosScreen al array, justo antes de esp32_2432S028R_BannerScreen.
+ *     3) Añadir a WEB_PANT[], en esa misma posición:
+ *          "Precios Cripto - Los 18 Precios De Binance A La Vez, Con Flechas De Sube Y Baja"
+ *     4) Repasar TG_PANTALLAS_LIGERAS[]: lleva números de pantalla fijos y, al meter o mover una pantalla,
+ *        se mueven todos los números de las que van detrás.
+ *
+ *   VERSIÓN PA / NO PA: es el mismo código, no hay nada que cambiar.
+ *
+ ****************************************************************************************************************/
+
+#define PRC_COLS 3 // columnas ( 18 monedas = 3 columnas x 6 filas )
+#define PRC_X0 2   // x de la primera columna
+#define PRC_Y0 22  // y de la primera fila ( arriba va el título )
+#define PRC_CW 104 // ancho de cada celda
+#define PRC_CH 22  // alto de cada celda
+#define PRC_PX 106 // paso horizontal entre celdas
+#define PRC_PY 24  // paso vertical entre celdas
+
+static float prcPrecio[NUM_CRIPTOS]; // último precio pintado en cada celda
+static int8_t prcTend[NUM_CRIPTOS];  // última flecha pintada en cada celda
+static int8_t prcOkAnt = -1;         // estado del título que se pintó ( -1 = nada )
+static bool prcInit = false;         // false hasta la primera vez que se pinta la pantalla
+
+static char prcHoraUlt[10] = ""; // últimos textos pintados en la cabecera ( solo se repinta lo que cambia )
+static char prcHashUlt[12] = "";
+static int16_t prcXHora = 0, prcWHora = 0;  // dónde va la hora y el ancho que se le reserva
+static int16_t prcXHashD = 0, prcWHash = 0; // borde derecho de las cifras del hashrate y ancho que se les reserva
+static bool prcUnidad = true;               // "KH/s" pequeño detrás del hashrate ( solo se quita si no cabe )
+
+// Cabecera: a la izquierda el título ( normal, o aviso si todavía no ha llegado ningún precio ), después la hora con
+// segundos y el hashrate pegado a la derecha. Si no caben los tres, el título pasa a "PRECIOS CRIPTO" y, si aun así
+// no cabe, se quita el "KH/s". Los anchos se miden con el peor caso de cada texto, así el diseño no baila.
+static void prcTitulo(bool ok)
+{
+  const char *tit = ok ? "PRECIOS CRIPTO - USDT" : "ESPERANDO PRECIOS...";
+  tft.setFreeFont(NULL);
+  tft.setTextSize(1);
+  tft.setTextPadding(0);
+
+  tft.setTextFont(1);
+  const int wUni = tft.textWidth("KH/s");
+  tft.setTextFont(2);
+  int wTit = tft.textWidth(tit);
+  const int wHora = tft.textWidth("88:88:88");
+  const int wH1 = tft.textWidth("888.88"), wH2 = tft.textWidth("8888.8");
+  const int wHash = wH1 > wH2 ? wH1 : wH2;
+  const int hueco = 6; // mínimo entre bloques
+
+  prcUnidad = true;
+  int necesita = 2 + wTit + hueco + wHora + hueco + wHash + 3 + wUni + 2;
+  if (necesita > 320 && ok)
+  {
+    tit = "PRECIOS CRIPTO";
+    wTit = tft.textWidth(tit);
+    necesita = 2 + wTit + hueco + wHora + hueco + wHash + 3 + wUni + 2;
+  }
+  if (necesita > 320)
+    prcUnidad = false;
+
+  const int derecha = 318 - (prcUnidad ? wUni + 3 : 0); // borde derecho de las cifras del hashrate
+  const int izqHash = derecha - wHash;
+  const int finTit = 2 + wTit;
+  prcWHora = wHora;
+  prcXHora = finTit + ((izqHash - finTit) - wHora) / 2; // la hora centrada en el hueco que deja el título
+  prcXHashD = derecha;
+  prcWHash = wHash;
+
+  tft.fillRect(0, 0, 320, 21, TFT_BLACK);
+  tft.setTextFont(2);
+  tft.setTextDatum(ML_DATUM);
+  tft.setTextColor(ok ? 0xFEA0 : TFT_ORANGE, TFT_BLACK);
+  tft.drawString(tit, 2, 10);
+  if (prcUnidad)
+  {
+    tft.setTextFont(1);
+    tft.setTextDatum(TR_DATUM);
+    tft.setTextColor(0x7BEF, TFT_BLACK);
+    tft.drawString("KH/s", 318, 8);
+  }
+  tft.drawFastHLine(0, 20, 320, 0x4208);
+  prcHoraUlt[0] = 0; // obliga a pintar la hora y el hashrate
+  prcHashUlt[0] = 0;
+}
+
+// Hora con segundos y hashrate de la cabecera. Solo se repinta el texto que ha cambiado.
+static void prcCabecera()
+{
+  char hora[10], hash[12];
+  const uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+  if (epoch > 1700000000UL)
+  {
+    struct tm ti;
+    m8axGmtime(epoch, &ti);
+    snprintf(hora, sizeof(hora), "%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
+  }
+  else
+    snprintf(hora, sizeof(hora), "--:--:--"); // la hora de internet todavía no ha llegado
+  snprintf(hash, sizeof(hash), "%s", mineria.currentHashRate.length() > 0 ? mineria.currentHashRate.c_str() : "---");
+
+  tft.setFreeFont(NULL);
+  tft.setTextFont(2);
+  tft.setTextSize(1);
+  if (strcmp(hora, prcHoraUlt) != 0)
+  {
+    snprintf(prcHoraUlt, sizeof(prcHoraUlt), "%s", hora);
+    tft.setTextDatum(ML_DATUM);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextPadding(prcWHora);
+    tft.drawString(hora, prcXHora, 10);
+  }
+  if (strcmp(hash, prcHashUlt) != 0)
+  {
+    snprintf(prcHashUlt, sizeof(prcHashUlt), "%s", hash);
+    tft.setTextDatum(MR_DATUM);
+    tft.setTextColor(TFT_GREEN, TFT_BLACK);
+    tft.setTextPadding(prcWHash);
+    tft.drawString(hash, prcXHashD, 10);
+  }
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+}
+
+// Una celda: marco del color de la tendencia, símbolo a la izquierda, precio a la derecha y flecha en el borde
+static void prcCelda(int i)
+{
+  const int x = PRC_X0 + (i % PRC_COLS) * PRC_PX;
+  const int y = PRC_Y0 + (i / PRC_COLS) * PRC_PY;
+  const int cy = y + PRC_CH / 2;
+  const uint16_t fondo = 0x10A2;
+  const uint16_t colorT = criptos[i].tendencia > 0 ? BARRA_COLOR_SUBE : (criptos[i].tendencia < 0 ? BARRA_COLOR_BAJA : (uint16_t)0x4208);
+
+  tft.fillRoundRect(x, y, PRC_CW, PRC_CH, 4, fondo);
+  tft.drawRoundRect(x, y, PRC_CW, PRC_CH, 4, colorT);
+  tft.setTextFont(2);
+  tft.setTextSize(1);
+  tft.setTextPadding(0);
+  tft.setTextDatum(ML_DATUM);
+  tft.setTextColor(TFT_CYAN, fondo);
+  tft.drawString(criptos[i].simbolo, x + 5, cy);
+  tft.setTextDatum(MR_DATUM);
+  tft.setTextColor(criptos[i].precio > 0 ? TFT_WHITE : (uint16_t)0x8410, fondo);
+  tft.drawString(formatoPrecio(criptos[i].precio), x + PRC_CW - 15, cy);
+
+  const int fx = x + PRC_CW - 9; // centro de la flecha
+  if (criptos[i].tendencia > 0)
+    tft.fillTriangle(fx - 4, cy + 3, fx + 4, cy + 3, fx, cy - 4, BARRA_COLOR_SUBE);
+  else if (criptos[i].tendencia < 0)
+    tft.fillTriangle(fx - 4, cy - 3, fx + 4, cy - 3, fx, cy + 4, BARRA_COLOR_BAJA);
+}
+
+void esp32_2432S028R_PreciosScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed);
+
+  const bool redraw = hasChangedScreen || !prcInit;
+  const bool ok = (ultimoOkCriptos != 0);
+  if (redraw)
+  {
+    prcInit = true;
+    tft.fillRect(0, 0, 320, 170, TFT_BLACK);
+    prcOkAnt = -1;
+    for (int i = 0; i < NUM_CRIPTOS; i++)
+      prcTend[i] = 99; // valor imposible: obliga a pintar todas las celdas
+  }
+  if (prcOkAnt != (int8_t)ok)
+  {
+    prcTitulo(ok);
+    prcOkAnt = (int8_t)ok;
+  }
+  for (int i = 0; i < NUM_CRIPTOS; i++)
+  {
+    if (prcTend[i] != criptos[i].tendencia || prcPrecio[i] != criptos[i].precio)
+    {
+      prcCelda(i);
+      prcTend[i] = criptos[i].tendencia;
+      prcPrecio[i] = criptos[i].precio;
+    }
+  }
+  prcCabecera(); // hora con segundos y hashrate de la cabecera ( solo repinta lo que cambia )
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+
+  printPoolData(); // barra de abajo, solo se repinta cuando toca
+  hasChangedScreen = false;
+  manejandoLeds(mineria.currentHashRate.toFloat());
+}
+
+CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_BTCGraficaScreen, esp32_2432S028R_HalvingScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_PreciosScreen, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4, esp32_2432S028R_MensajeScreen};
 
 DisplayDriver esp32_2432S028RDriver = {
     esp32_2432S028R_Init,
