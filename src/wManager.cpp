@@ -13,6 +13,7 @@
 #include "drivers/storage/storage.h"
 #include "mining.h"
 #include "timeconst.h"
+#include "consola.h"
 
 // Flag for saving data
 bool shouldSaveConfig = false;
@@ -264,10 +265,10 @@ void init_WifiManager()
             Serial.println("Falló Al Conectar Y Se Alcanzó El Tiempo De Espera");
             Settings.PoolAddress = pool_text_box.getValue();
             Settings.PoolPort = atoi(port_text_box_num.getValue());
-            strncpy(Settings.PoolPassword, password_text_box.getValue(), sizeof(Settings.PoolPassword));
-            strncpy(Settings.BtcWallet, addr_text_box.getValue(), sizeof(Settings.BtcWallet));
-            strncpy(Settings.botTelegram, addr_text_box1.getValue(), sizeof(Settings.botTelegram));
-            strncpy(Settings.ChanelIDTelegram, addr_text_box2.getValue(), sizeof(Settings.ChanelIDTelegram));
+            strlcpy(Settings.PoolPassword, password_text_box.getValue(), sizeof(Settings.PoolPassword));
+            strlcpy(Settings.BtcWallet, addr_text_box.getValue(), sizeof(Settings.BtcWallet));
+            strlcpy(Settings.botTelegram, addr_text_box1.getValue(), sizeof(Settings.botTelegram));
+            strlcpy(Settings.ChanelIDTelegram, addr_text_box2.getValue(), sizeof(Settings.ChanelIDTelegram));
             Settings.Timezone = atoi(time_text_box_num.getValue());
             // Serial.println(save_stats_to_nvs.getValue());
             Settings.saveStats = (strncmp(save_stats_to_nvs.getValue(), "T", 1) == 0);
@@ -300,10 +301,10 @@ void init_WifiManager()
                 // Save new config
                 Settings.PoolAddress = pool_text_box.getValue();
                 Settings.PoolPort = atoi(port_text_box_num.getValue());
-                strncpy(Settings.PoolPassword, password_text_box.getValue(), sizeof(Settings.PoolPassword));
-                strncpy(Settings.BtcWallet, addr_text_box.getValue(), sizeof(Settings.BtcWallet));
-                strncpy(Settings.botTelegram, addr_text_box1.getValue(), sizeof(Settings.botTelegram));
-                strncpy(Settings.ChanelIDTelegram, addr_text_box2.getValue(), sizeof(Settings.ChanelIDTelegram));
+                strlcpy(Settings.PoolPassword, password_text_box.getValue(), sizeof(Settings.PoolPassword));
+                strlcpy(Settings.BtcWallet, addr_text_box.getValue(), sizeof(Settings.BtcWallet));
+                strlcpy(Settings.botTelegram, addr_text_box1.getValue(), sizeof(Settings.botTelegram));
+                strlcpy(Settings.ChanelIDTelegram, addr_text_box2.getValue(), sizeof(Settings.ChanelIDTelegram));
                 Settings.Timezone = atoi(time_text_box_num.getValue());
                 // Serial.println(save_stats_to_nvs.getValue());
                 Settings.saveStats = (strncmp(save_stats_to_nvs.getValue(), "T", 1) == 0);
@@ -343,22 +344,22 @@ void init_WifiManager()
         Serial.println(Settings.PoolPort);
 
         // Copy the string value
-        strncpy(Settings.PoolPassword, password_text_box.getValue(), sizeof(Settings.PoolPassword));
+        strlcpy(Settings.PoolPassword, password_text_box.getValue(), sizeof(Settings.PoolPassword));
         Serial.print("Password De Pool: ");
         Serial.println(Settings.PoolPassword);
 
         // Copy the string value
-        strncpy(Settings.BtcWallet, addr_text_box.getValue(), sizeof(Settings.BtcWallet));
+        strlcpy(Settings.BtcWallet, addr_text_box.getValue(), sizeof(Settings.BtcWallet));
         Serial.print("Billetera De Bitcoin: ");
         Serial.println(Settings.BtcWallet);
 
         // Copy the string value
-        strncpy(Settings.botTelegram, addr_text_box1.getValue(), sizeof(Settings.botTelegram));
+        strlcpy(Settings.botTelegram, addr_text_box1.getValue(), sizeof(Settings.botTelegram));
         Serial.print("Bot De Telegram: ");
         Serial.println(Settings.botTelegram);
 
         // Copy the string value
-        strncpy(Settings.ChanelIDTelegram, addr_text_box2.getValue(), sizeof(Settings.ChanelIDTelegram));
+        strlcpy(Settings.ChanelIDTelegram, addr_text_box2.getValue(), sizeof(Settings.ChanelIDTelegram));
         Serial.print("ID Canal De Telegram: ");
         Serial.println(Settings.ChanelIDTelegram);
 

@@ -117,10 +117,10 @@ bool SDCard::loadConfigFile(TSettings *Settings)
                         Settings->WifiPW = json[JSON_KEY_PASW] | Settings->WifiPW;
                     }
                     Settings->PoolAddress = json[JSON_KEY_POOLURL] | Settings->PoolAddress;
-                    strcpy(Settings->PoolPassword, json[JSON_KEY_POOLPASS] | Settings->PoolPassword);
-                    strcpy(Settings->BtcWallet, json[JSON_KEY_WALLETID] | Settings->BtcWallet);
-                    strcpy(Settings->botTelegram, json[JSON_KEY_BOTTELEGRAM] | Settings->botTelegram);
-                    strcpy(Settings->ChanelIDTelegram, json[JSON_KEY_CHANELID] | Settings->ChanelIDTelegram);
+                    strlcpy(Settings->PoolPassword, json[JSON_KEY_POOLPASS] | Settings->PoolPassword, sizeof(Settings->PoolPassword));
+                    strlcpy(Settings->BtcWallet, json[JSON_KEY_WALLETID] | Settings->BtcWallet, sizeof(Settings->BtcWallet));
+                    strlcpy(Settings->botTelegram, json[JSON_KEY_BOTTELEGRAM] | Settings->botTelegram, sizeof(Settings->botTelegram));
+                    strlcpy(Settings->ChanelIDTelegram, json[JSON_KEY_CHANELID] | Settings->ChanelIDTelegram, sizeof(Settings->ChanelIDTelegram));
                     if (json.containsKey(JSON_KEY_POOLPORT))
                         Settings->PoolPort = json[JSON_KEY_POOLPORT].as<int>();
                     if (json.containsKey(JSON_KEY_TIMEZONE))

@@ -10,6 +10,7 @@
 #include "utils.h"
 #include "version.h"
 #include "drivers/storage/nvMemory.h"
+#include "consola.h"
 
 extern TSettings Settings;
 
@@ -38,7 +39,7 @@ bool verifyPayload(String *line)
     return true;
 }
 
-bool checkError(const StaticJsonDocument<BUFFER_JSON_DOC> doc)
+bool checkError(const StaticJsonDocument<BUFFER_JSON_DOC> &doc)
 {
 
     if (!doc.containsKey("error"))
@@ -128,8 +129,7 @@ bool parse_mining_subscribe(String line, mining_subscribe &mSubscribe)
 {
     if (!verifyPayload(&line))
         return false;
-    Serial.print("  Recibiendo: ");
-    Serial.println(line);
+    Serial.printf("  Recibiendo: %s\n", line.c_str());
 
     DeserializationError error = deserializeJson(doc, line);
 
@@ -184,8 +184,7 @@ stratum_method parse_mining_method(String line)
 {
     if (!verifyPayload(&line))
         return STRATUM_PARSE_ERROR;
-    Serial.print("  Recibiendo: ");
-    Serial.println(line);
+    Serial.printf("  Recibiendo: %s\n", line.c_str());
 
     DeserializationError error = deserializeJson(doc, line);
 

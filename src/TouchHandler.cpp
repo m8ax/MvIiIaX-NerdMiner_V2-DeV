@@ -2,6 +2,7 @@
 #include "drivers/devices/device.h"
 #ifdef TOUCH_ENABLE
 #include "TouchHandler.h"
+#include "consola.h"
 
 TouchHandler::~TouchHandler()
 {

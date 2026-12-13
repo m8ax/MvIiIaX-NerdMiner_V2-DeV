@@ -12773,7 +12773,7 @@ void tDisplay_FlappyHash(unsigned long mElapsed)
  * La función también controla la variable `ContadorEspecial` y reinicia algunos parámetros
  * cuando se activan los eventos especiales (Navidad, motivación).
  *
- * Si la temperatura de la CPU sobrepasa los 80 grados, la CPU entrará en modo deep sleep
+ * Si la temperatura de la CPU sobrepasa los 80 grados durante unos 3 minutos seguidos, la CPU entrará en modo deep sleep
  * durante 10 minutos, minutos en los cuales la CPU bajará la temperatura. Pasados
  * los 10 minutos, el NerdMinerV2 rearrancará solo y comenzará a minar con la CPU Más Fría... ( VIGILAR )
  *
@@ -12857,7 +12857,7 @@ void analiCadaSegundo(unsigned long frame)
     {
       static int calientes = 0;
       calientes = (temp > 80) ? calientes + 1 : 0;
-      if (calientes >= 3)
+      if (calientes >= 6)
       {
         Serial.println("M8AX - ¡ Temperatura Muy Alta ! 80°C Superados. Entrando En Deep Sleep Por 10 Minutos, Para Enfriar La CPU...");
         saveStat();
@@ -13060,7 +13060,7 @@ void tDisplay_DoLedStuff(unsigned long frame)
 // - `tDisplay_SetupScreen`: Muestra la pantalla de configuración.
 // - `tDisplayCyclicScreens`: Array de funciones cíclicas que se muestran de manera periódica, permitiendo la transición entre pantallas, como la pantalla del minero, cotización de BTC, hora, etc.
 // - `tDisplay_AnimateCurrentScreen`: Actualiza las pantallas de forma cíclica y con animaciones, como la del minero o las cotizaciones.
-// - `tDisplay_DoLedStuff`: Función vacía en este momento, reservada para gestionar efectos relacionados con LEDs.
+// - `tDisplay_DoLedStuff`: Hace parpadear la retroiluminación de la pantalla cada 500 ms cuando se mina un bloque válido.
 // Además, contiene detalles de la pantalla, como el tamaño y el número total de pantallas definidas en `tDisplayCyclicScreens` (calculado con `SCREENS_ARRAY_SIZE`). La estructura `tDisplayDriver` centraliza el control de todas las operaciones relacionadas con la pantalla, permitiendo la ejecución secuencial o cíclica de diferentes pantallas en el dispositivo.
 
 CyclicScreenFunction tDisplayCyclicScreens[] = {tDisplay_MinerScreen, tDisplay_GlobalHashScreen, tDisplay_BTCprice, tDisplay_m8axScreen15, tDisplay_m8axScreen2, datoTextPlano, tDisplay_m8axScreen5, tDisplay_m8axScreen16, tDisplay_ClockScreen, tDisplay_m8axScreen1, tDisplay_m8axScreen7, RelojDeNumeros, tDisplay_m8axScreen9, tDisplay_m8axScreen10, tDisplay_m8axScreen11, tDisplay_m8axScreen18, tDisplay_m8axScreen3, tDisplay_m8axScreen13, tDisplay_m8axScreen14, tDisplay_m8axScreen8, monedaYdado, tDisplay_Primos, tDisplay_Tetris, tDisplay_Ajedrez, tDisplay_Galaxian, tDisplay_Asteroides, tDisplay_FlappyHash, tDisplay_Galaxias, tDisplay_Fractal, tDisplay_m8axvida, tDisplay_m8axScreen4, tDisplay_m8axScreen6, tDisplay_m8axScreen17, tDisplay_m8axScreen12};

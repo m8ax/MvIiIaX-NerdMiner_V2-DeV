@@ -5,6 +5,7 @@
 #include "mbedtls/sha256.h"
 #include <string.h>
 #include <stdio.h>
+#include "consola.h"
 
 #ifndef bswap_16
 #define bswap_16(a) ((((uint16_t)(a) << 8) & 0xff00) | (((uint16_t)(a) >> 8) & 0xff))
@@ -234,17 +235,14 @@ miner_data calculateMiningData(mining_subscribe &mWorker, mining_job mJob)
     // char extranonce2_char[2 * mWorker.extranonce2_size+1];
     // mWorker.extranonce2.toCharArray(extranonce2_char, 2 * mWorker.extranonce2_size + 1);
     // getNextExtranonce2(mWorker.extranonce2_size, extranonce2_char);
-    if (mWorker.extranonce2_size == 2)
-        mWorker.extranonce2 = "0001";
-    else if (mWorker.extranonce2_size == 4)
-        mWorker.extranonce2 = "00000001";
-    else if (mWorker.extranonce2_size == 8)
-        mWorker.extranonce2 = "0000000000000001";
-    else
-    {
-        Serial.println("ExtraNonce2 Desconocido");
-        mWorker.extranonce2 = "00000001";
-    }
+    // ExtraNonce2 = 1, con el tamaño en bytes que pida la pool ( 2 caracteres hex por byte )
+    int tam = mWorker.extranonce2_size;
+    if (tam < 1 || tam > 32) // valor absurdo: 4 bytes, como antes
+        tam = 4;
+    mWorker.extranonce2 = "";
+    for (int i = 1; i < tam * 2; i++)
+        mWorker.extranonce2 += '0';
+    mWorker.extranonce2 += '1';
     // mWorker.extranonce2 = "00000002";
 
     // get coinbase - coinbase_hash_bin = hashlib.sha256(hashlib.sha256(binascii.unhexlify(coinbase)).digest()).digest()
@@ -347,7 +345,7 @@ miner_data calculateMiningData(mining_subscribe &mWorker, mining_job mJob)
         Serial.printf("%02x", mMiner.merkle_result[i]);
         snprintf(&merkle_root[i * 2], 3, "%02x", mMiner.merkle_result[i]);
     }
-    merkle_root[65] = 0;
+    merkle_root[64] = 0;
     Serial.println("");
 
     // calculate blockheader

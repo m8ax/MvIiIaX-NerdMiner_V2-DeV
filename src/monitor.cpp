@@ -10,6 +10,7 @@
 #include "monitor.h"
 #include "drivers/storage/storage.h"
 #include "drivers/devices/device.h"
+#include "consola.h"
 
 extern uint32_t templates;
 extern uint32_t hashes;
@@ -221,10 +222,13 @@ void getTime(unsigned long *currentHours, unsigned long *currentMinutes, unsigne
   { // 60 sec. * 60 min * 1000ms
     if (WiFi.status() == WL_CONNECTED)
     {
-      if (timeClient.update())
-        mTriggerUpdate = millis();             // NTP call to get current time
-      initialTime = timeClient.getEpochTime(); // Guarda la hora inicial (en segundos desde 1970)
-      Serial.print("M8AX - TimeClient Actualización De Tiempo NTP\n");
+      // La hora y su marca se guardan siempre juntas; si no, el reloj se adelanta
+      if (timeClient.update() || timeClient.getEpochTime() > 1700000000UL)
+      {
+        mTriggerUpdate = millis();
+        initialTime = timeClient.getEpochTime();
+        Serial.print("M8AX - TimeClient Actualización De Tiempo NTP\n");
+      }
     }
   }
   unsigned long elapsedTime = (millis() - mTriggerUpdate) / 1000; // Tiempo transcurrido en segundos

@@ -17,6 +17,7 @@
 #endif
 
 #include <soc/soc_caps.h>
+#include "consola.h"
 // #define HW_SHA256_TEST
 
 // 3 seconds WDT

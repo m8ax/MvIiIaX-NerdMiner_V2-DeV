@@ -20,7 +20,7 @@
  *   Por Horario De Verano ( Si Aplica ).
  *
  *   Cuando Se Ajusta La Hora Por Horario De Verano O Invierno, El Sistema Puede Tardar En Actualizar La Hora
- *   En Pantalla Un Máximo De 5 Horas, El Tiempo Establecido Entre Sincronizaciones. Esto Se Debe A Que El
+ *   Del Sistema Un Máximo De 5 Horas, El Tiempo Establecido Entre Sincronizaciones. Esto Se Debe A Que El
  *   Sistema No Puede Sincronizar La Hora De Forma Continua, Ya Que Esto Podría Causar Problemas De Rendimiento.
  *   Así Que Si Llega El Día De Cambio De Hora Que Es De Madrugada Y No Cambia Al Instante No Te Preocupes
  *   Que El Sistema Lo Hará Automáticamente En La Siguiente Sincronización.
@@ -42,12 +42,12 @@
  *   XI                    - **Encendido Largo (~2s)** → Enviando Mensaje A Telegram Con Estadísticas Y Datos Nerd ( Si Está Configurado ).
  *   XII                   - **Parpadeo Rápido Corto Después De Enviar Mensaje A Telegram** → Mensaje Enviado Correctamente.
  *   XIII                  - **Parpadeo Rápido Corto + Pausa 2s + Parpadeo Rápido Corto Después De Enviar Mensaje A Telegram** → Error En Envío :(
- *   XIV                   - **Parpadeos Largos** → Temperatura Superior A 75°C.
+ *   XIV                   - **Parpadeos Largos** → Temperatura Entre 75°C Y 80°C.
  *   XV                    - **Share Enviado A La Pool** → 5 Ticks Rápidos Del LED.
  *   XVI                   - **Ritmo 'TA TA RI ROO RI ROOOO' ( Cumpleaños Feliz )** → ¡Es El Cumpleaños De M8AX! O De ¡Mi Madre! ( 10 De Marzo, De 8h A 20h O 10 De Noviembre Respectivamente A Las Mismas Horas ). Sale Tras Los Ticks De Minado, Cada 20s.
- *   XVII                  - NOTA - Si La Temperatura Pasa De 80°C, El Dispositivo Entrará En Deep Sleep 10 Min, Pasados Los 10 Min, Rearrancará.
+ *   XVII                  - NOTA - Si La Temperatura Se Mantiene Por Encima De 80°C Durante Unos 3 Minutos, El Dispositivo Entrará En Deep Sleep 10 Min, Pasados Los 10 Min, Rearrancará.
  *   XVIII                 - Espero Que Os Guste Y Minéis Un Bloque Y Si Es Así ¡Dadme Algo, Coño!
- *   XIX                   - ¡A Minar!
+ *   XIX                   - 👽 👽 👽  ¡A Minar!  👽 👽 👽
  *
  *
  *   Blockchain Es Una Base De Datos Descentralizada Que Almacena Registros De Transacciones En Bloques Enlazados.
@@ -264,7 +264,7 @@ void MostrarComportamientoLED()
   Serial.println("  👽 👽 👽  Comportamiento Del LED  👽 👽 👽");
   Serial.println("--------------------------------------------------");
   Serial.println();
-  Serial.println(" I                   - Al Arrancar → 'Hola M8AX' En Código Morse Con El LED.");
+  Serial.println(" I                   - Al Arrancar → \"Hola M8AX\" En Código Morse Con El LED.");
   Serial.println(" II                  - LED Encendido Constante Tras Ligeros Parpadeos Rápidos → Modo Configuración.");
   Serial.println(" III                 - Sincronización De Hora Exitosa Al Arrancar → Parpadeo Súper Rápido Del LED.");
   Serial.println(" IV                  - Parpadeo Fuerte 2 Ticks + 2 Ticks → Minando A Más De 900 KH/s - ( De 8h A 19h ).");
@@ -273,15 +273,15 @@ void MostrarComportamientoLED()
   Serial.println(" VI                  - Parpadeo Fuerte Tick Medio Largo Y Uno Más Corto → Minando A Menos De 900 KH/s.");
   Serial.println(" VII                 - Sin LED Azul → No Está Minando.");
   Serial.println(" VIII                - LED Encendiéndose Y Apagándose A Lo Loco No Simétricos → ¡Has Minado Un Bloque! ¡Eres Rico!");
-  Serial.println(" IX                  - Parpadeo Estilo 'Pi Pi' De Reloj Casio → Es Una Hora En Punto.");
-  Serial.println(" X                   - Encendido Corto 'Pi' → Son Y Media.");
+  Serial.println(" IX                  - Parpadeo Estilo \"Pi Pi\" De Reloj Casio → Es Una Hora En Punto.");
+  Serial.println(" X                   - Encendido Corto \"Pi\" → Son Y Media.");
   Serial.println(" XI                  - Encendido Largo (~2s) → Enviando Mensaje A Telegram Con Estadísticas Y Datos Nerd ( Si Está Configurado ).");
   Serial.println(" XII                 - Parpadeo Rápido Corto Después De Enviar Mensaje A Telegram → Mensaje Enviado Correctamente.");
   Serial.println(" XIII                - Parpadeo Rápido Corto + Pausa 2s + Parpadeo Rápido Corto Después De Enviar Mensaje A Telegram → Error En Envío :(");
-  Serial.println(" XIV                 - Parpadeos Largos → Temperatura Superior A 75°C.");
+  Serial.println(" XIV                 - Parpadeos Largos → Temperatura Entre 75°C Y 80°C.");
   Serial.println(" XV                  - Share Enviado A La Pool → 5 Ticks Rápidos Del LED.");
   Serial.println(" XVI                 - Ritmo 'TA TA RI ROO RI ROOOO' ( Cumpleaños Feliz ) → ¡Es El Cumpleaños De M8AX! O De ¡Mi Madre! ( 10 De Marzo, De 8h A 20h O 10 De Noviembre Respectivamente A Las Mismas Horas ). Sale Tras Los Ticks De Minado, Cada 20s.");
-  Serial.println(" XVII                - Nota - Si La Temperatura Pasa De 80°C, El Dispositivo Entrará En Deep Sleep 10 Min, Pasados Los 10 Min, Rearrancará.");
+  Serial.println(" XVII                - Nota - Si La Temperatura Se Mantiene Por Encima De 80°C Durante Unos 3 Minutos, El Dispositivo Entrará En Deep Sleep 10 Min, Pasados Los 10 Min, Rearrancará.");
   Serial.println(" XVIII               - Espero Que Os Guste Y Minéis Un Bloque Y Si Es Así ¡Dadme Algo, Coño!");
   Serial.println(" XIX                 - 👽 👽 👽  ¡A Minar!  👽 👽 👽");
   Serial.println();
@@ -2394,12 +2394,12 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     }
   }
   static int calientes = 0;
-  calientes = (temperatura > 80) ? calientes + 1 : 0;
+  calientes = (temperatura > 80) ? calientes + 1 : (calientes > 0 ? calientes - 1 : 0);
   if (temperatura > 75)
   {
     Serial.println("M8AX - La Temperatura De La CPU Ha Superado Los 75°C...");
     alertatemp++;
-    if (calientes >= 3)
+    if (calientes >= 180)
     {
       Serial.println("M8AX - ¡ Temperatura Muy Alta ! 80°C Superados. Entrando En Deep Sleep Por 10 Minutos Para Enfriar La CPU...");
       saveStat();

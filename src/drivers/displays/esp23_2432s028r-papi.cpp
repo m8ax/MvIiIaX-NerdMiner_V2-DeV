@@ -194,11 +194,19 @@
  *        Con "APAGADA" se apaga del todo, y al tocar la pantalla se enciende 60 segundos.
  *
  *  11. **Enviar A Telegram / SD Cada**:
- *      - Lista desplegable de 15 minutos a 24 horas ( por defecto 2 horas ) que marca cada cuánto se envía
+ *      - Lista desplegable de 5 minutos a 24 horas ( por defecto 2 horas ) que marca cada cuánto se envía
  *        el mensaje a Telegram y se graba en la SD. Se acuerda al reiniciar.
  *      - Encima del selector pone si el Telegram está "Configurado" o "NO Configurado ( Solo SD )".
  *      - Al cambiarlo, la cuenta empieza de cero desde ese momento.
  *      - Sin Telegram ni microSD no se envía ni se graba nada, pero el selector se puede tocar igual.
+ *
+ *  12. **Hashrate En Grande ( Al Lado De Parar / Activar Automático )**:
+ *      - Cuadro naranja con el hashrate actual en KH/s, grande como un botón, que se actualiza solo cada
+ *        5 segundos sin pulsar nada ( pide /h al minero ). Debajo, los últimos 4 dígitos de la MAC del minero.
+ *
+ *  13. **Pie De Página ( Solo Con microSD )**:
+ *      - Además de lo de siempre, enseña el nombre ( etiqueta de volumen ) de la tarjeta, si tiene, y los
+ *        últimos 4 dígitos de la MAC del minero, con el mismo estilo que el tiempo activo.
  *
  *
  *           Un minero de Bitcoin es un dispositivo o software que realiza cálculos
@@ -209,7 +217,7 @@
  *
  *                                 HASHRATE - 950 / 1000 KH/S
  *
- *                     Tmp. De Programación 35H - 29285 Líneas De Código
+ *                     Tmp. De Programación 37H - 30470 Líneas De Código
  *                     -------------------------------------------------
  *
  ****************************************************************************************************************/
@@ -245,6 +253,8 @@
 #include "drivers/storage/nvMemory.h"
 #include "drivers/storage/storage.h"
 #include <Preferences.h>
+
+#include "consola.h"
 
 static bool m8axLedsApagados = false;
 static inline void m8axDigitalWrite(uint8_t pin, uint8_t val)
@@ -408,8 +418,8 @@ uint16_t colors[] = {TFT_WHITE, TFT_RED, TFT_GREEN, TFT_BLUE, TFT_YELLOW, TFT_CY
 uint32_t rndnumero, uncontadormas = 0, refresca = 0, cuentita = 0, numnotis = 0, numfrases = 0, detectar = 0, detectar2 = 0;
 unsigned long lastTelegramEpochTime = 0; // Guarda el tiempo de la última ejecución (en segundos desde Epoch)
 unsigned long startTime = 0;             // Para guardar Epoch de inicio
-// Cada cuánto se envía a Telegram y se graba en la SD. Se elige desde la web ( de 15 min a 24 h ) y se guarda en NVS
-static const uint16_t TG_MINUTOS[] = {15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440};
+// Cada cuánto se envía a Telegram y se graba en la SD. Se elige desde la web ( de 5 min a 24 h ) y se guarda en NVS
+static const uint16_t TG_MINUTOS[] = {5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440};
 #define TG_NUM_MINUTOS ((int)(sizeof(TG_MINUTOS) / sizeof(TG_MINUTOS[0])))
 #define TG_MIN_DEFECTO 120                        // 2 horas
 unsigned long interval = TG_MIN_DEFECTO * 60UL;   // en segundos. Al arrancar, el primer mensaje espera este mismo tiempo
@@ -738,6 +748,8 @@ static bool sndEsNoche()
   m8axGmtime(e, &ti);
   return (ti.tm_hour >= 20 || ti.tm_hour < 8);
 }
+
+static bool sosSonando = false; // la pantalla S O S está pitando ( hay que callarla en cuanto se sale de ella )
 
 static void m8axSonidoPide(uint8_t id)
 {
@@ -3482,6 +3494,9 @@ static const char WEB_CSS[] PROGMEM =
     "if(u)u.textContent=a[3]=='1'?'Parar Automático':'Activar Automático'"
     "}).catch(function(){})}"
     "setInterval(st,3000);"
+    "function hs(){var h=document.getElementById('hr');if(!h)return;"
+    "fetch('/h').then(function(r){return r.text()}).then(function(t){h.textContent=t+' KH/s'}).catch(function(){})}"
+    "setInterval(hs,5000);"
 
     /* MENSAJE DIBUJADO */
     "var pd=0,px=0,py=0,ci=1,"
@@ -3676,7 +3691,9 @@ static const char *const WEB_PANT[] = {
     "Conecta 4 - El 4 En Raya Contra La CPU",                                              // 44 Conecta4
     "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 45 m8axScreen3
     "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal",                             // 46 m8axScreen4
-    "Mensaje - Dibujo Enviado Desde La Web"};                                              // 47 Mensaje
+    "Cine MSX - El Minero De M8AX, Película De 1 Minuto Con Fecha, Hora Y Hashrate",       // 47 Cine
+    "Mensaje - Dibujo Enviado Desde La Web",                                               // 48 Mensaje
+    "S O S - Fecha Y Hora, Hashrate Y S O S En Morse Parpadeando En Blanco Y Negro"};      // 49 SOS
 #define WEB_NPANT ((int)(sizeof(WEB_PANT) / sizeof(WEB_PANT[0])))
 
 /***************************************************************************
@@ -3702,6 +3719,8 @@ static const char *const WEB_PANT[] = {
 #define M46_W 160
 #define M46_H 120
 #define M46_BYTES ((M46_W * M46_H) / 2)
+#define M46_IDX 48            // índice de la pantalla Mensaje ( la penúltima: la última es S O S )
+#define SOS_IDX (M46_IDX + 1) // índice de la pantalla S O S ( la última )
 
 static_assert((M46_W * M46_H) % 2 == 0 && 320 % M46_W == 0 && 240 % M46_H == 0 && 320 / M46_W == 240 / M46_H, "M46: Tamaño No Valido");
 
@@ -3753,11 +3772,10 @@ static void m46Dibuja()
 {
   if (!m46Hay || !m46Buf)
   {
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextColor(TFT_WHITE);
+    tft.fillScreen(TFT_BLACK), tft.setTextColor(TFT_WHITE);
 
-    // Bloque de 140 px de alto: se centra en vertical con la altura real de la pantalla
-    int y0 = (tft.height() - 140) / 2;
+    // Bloque de 164 px de alto: se centra en vertical con la altura real de la pantalla
+    int y0 = (tft.height() - 164) / 2;
 
     tft.setTextSize(3);
     tft.setCursor((320 - tft.textWidth("Sin Mensaje")) / 2, y0);
@@ -3773,10 +3791,17 @@ static void m46Dibuja()
     tft.setCursor((320 - tft.textWidth(ip)) / 2, y0 + 64);
     tft.print(ip);
 
-    tft.setCursor((320 - tft.textWidth("Usuario: M8AX-Minero")) / 2, y0 + 100);
+    uint8_t mac[6];
+    WiFi.macAddress(mac);
+    char txtMac[24];
+    snprintf(txtMac, sizeof(txtMac), "MAC: %02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    tft.setCursor((320 - tft.textWidth(txtMac)) / 2, y0 + 88);
+    tft.print(txtMac);
+
+    tft.setCursor((320 - tft.textWidth("Usuario: M8AX-Minero")) / 2, y0 + 124);
     tft.print("Usuario: M8AX-Minero");
 
-    tft.setCursor((320 - tft.textWidth("Password: MinaTuPasta")) / 2, y0 + 124);
+    tft.setCursor((320 - tft.textWidth("Password: MinaTuPasta")) / 2, y0 + 148);
     tft.print("Password: MinaTuPasta");
     return;
   }
@@ -3830,7 +3855,7 @@ static void m46Descarta()
 // Se llama en cada fotograma: si se tocó la pantalla Mensaje, se borra y se vuelve a donde estabas
 static void m46Vigila()
 {
-  if (m46Mostrado && currentDisplayDriver->current_cyclic_screen != currentDisplayDriver->num_cyclic_screens - 1)
+  if (m46Mostrado && currentDisplayDriver->current_cyclic_screen != M46_IDX)
   {
     m46Libera();
     currentDisplayDriver->current_cyclic_screen = m46Previa; // vuelve a la pantalla que estaba
@@ -3925,7 +3950,7 @@ static void webMensaje()
     return web.send(400, "text/plain; charset=utf-8", "Mensaje No Valido O Sin RAM");
   }
   m46Fondo = m46Color(web.arg("f"), TFT_BLACK);
-  if (currentDisplayDriver->current_cyclic_screen != currentDisplayDriver->num_cyclic_screens - 1)
+  if (currentDisplayDriver->current_cyclic_screen != M46_IDX)
   {
     m46Previa = currentDisplayDriver->current_cyclic_screen; // se apunta dónde estabas ( solo la primera vez )
 #if M46_AUTO
@@ -3938,15 +3963,135 @@ static void webMensaje()
   autoPantallas = false; // se queda parado en el mensaje hasta que se toque
 #endif
   bloqueAvisoActivo = false;
-  currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->num_cyclic_screens - 1; // Mensaje = la última
+  currentDisplayDriver->current_cyclic_screen = M46_IDX; // Mensaje
   hasChangedScreen = true;
   Serial.println("M8AX - Mensaje Dibujado Recibido Desde La Web");
   web.send(200, "text/plain; charset=utf-8", "OK");
 }
 
+// Últimos 4 dígitos de la MAC ( los mismos que salen en el mensaje de Telegram ). o = 5 bytes como mínimo
+static void webMac4(char *o)
+{
+  uint8_t mac[6];
+  WiFi.macAddress(mac);
+  snprintf(o, 5, "%02X%02X", mac[4], mac[5]);
+}
+
+static uint16_t webLe16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static uint32_t webLe32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+// Nombre ( etiqueta de volumen ) de la tarjeta. La SD tiene que estar montada.
+// Lee sectores en crudo ( FAT16 o FAT32 ): primero la entrada de etiqueta del directorio raíz ( la que
+// pone Windows al formatear o renombrar ) y, si no hay, la que va dentro del sector de arranque.
+// Devuelve false si no tiene nombre ( o es el "NO NAME" de fábrica ). o = 12 bytes como mínimo.
+static bool sdEtiqueta(char *o, size_t n)
+{
+  o[0] = 0;
+  uint8_t *b = (uint8_t *)malloc(512);
+  if (!b)
+    return false;
+  char lab[11], labBoot[11];
+  bool hayEntrada = false, hayBoot = false;
+  do
+  {
+    if (!SD.readRAW(b, 0) || b[510] != 0x55 || b[511] != 0xAA)
+      break;
+    uint32_t lba = 0;
+    if (b[0] != 0xEB && b[0] != 0xE9) // no es un sector de arranque: es el MBR, la partición empieza donde dice
+    {
+      lba = webLe32(b + 446 + 8);
+      if (lba == 0 || !SD.readRAW(b, lba) || b[510] != 0x55 || b[511] != 0xAA)
+        break;
+    }
+    if (webLe16(b + 11) != 512)
+      break;
+    const uint8_t spc = b[13];
+    const uint32_t rsv = webLe16(b + 14);
+    const uint8_t nf = b[16];
+    const uint32_t rootEnt = webLe16(b + 17);
+    const bool f32 = (rootEnt == 0);
+    const uint32_t fsz = f32 ? webLe32(b + 36) : webLe16(b + 22);
+    memcpy(labBoot, b + (f32 ? 71 : 43), 11);
+    hayBoot = true;
+    if (spc == 0 || nf == 0)
+      break;
+    uint32_t sec, nsec;
+    if (f32)
+    {
+      const uint32_t rc = webLe32(b + 44); // primer cluster del directorio raíz
+      if (rc < 2)
+        break;
+      sec = lba + rsv + (uint32_t)nf * fsz + (rc - 2) * spc;
+      nsec = spc;
+    }
+    else
+    {
+      sec = lba + rsv + (uint32_t)nf * fsz;
+      nsec = (rootEnt * 32 + 511) / 512;
+    }
+    if (nsec > 32)
+      nsec = 32;
+    bool fin = false;
+    for (uint32_t i = 0; i < nsec && !fin; i++)
+    {
+      if (!SD.readRAW(b, sec + i))
+        break;
+      for (int e = 0; e < 512; e += 32)
+      {
+        if (b[e] == 0x00) // no hay más entradas
+        {
+          fin = true;
+          break;
+        }
+        if (b[e] == 0xE5) // borrada
+          continue;
+        const uint8_t at = b[e + 11];
+        if ((at & 0x0F) == 0x0F) // trozo de nombre largo
+          continue;
+        if ((at & 0x08) && !(at & 0x10)) // etiqueta de volumen
+        {
+          memcpy(lab, b + e, 11);
+          hayEntrada = true;
+          fin = true;
+          break;
+        }
+      }
+    }
+  } while (0);
+  free(b);
+  if (!hayEntrada && !hayBoot)
+    return false;
+  const char *q = hayEntrada ? lab : labBoot;
+  char t[12];
+  for (int i = 0; i < 11; i++)
+  {
+    uint8_t c = (uint8_t)q[i];
+    t[i] = (c >= 0x20 && c < 0x7F) ? (char)c : (c == 0 ? ' ' : '?');
+  }
+  t[11] = 0;
+  for (int i = 10; i >= 0 && t[i] == ' '; i--)
+    t[i] = 0;
+  if (!t[0] || !strcmp(t, "NO NAME"))
+    return false;
+  strlcpy(o, t, n);
+  return true;
+}
+
+// GET /h -> hashrate actual en KH/s ( solo el número ). La web lo pide sola cada 5 segundos
+static void webHash()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  String h = mineria.currentHashRate;
+  if (h.length() == 0 || h.length() > 12)
+    h = "0";
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "text/plain; charset=utf-8", h);
+}
+
 static void webBarra()
 {
-  char l[360];
+  char l[420];
   int act = currentDisplayDriver->current_cyclic_screen;
   int n = currentDisplayDriver->num_cyclic_screens;
   webEnv("<div class=m><select onchange='ps(this)'>");
@@ -3958,13 +4103,24 @@ static void webBarra()
       snprintf(l, sizeof(l), "<option value=%d%s>%02d - Pantalla %d</option>", i, i == act ? " selected" : "", i + 1, i + 1);
     webEnv(l);
   }
-  snprintf(l, sizeof(l), "</select><span class=b id=lz onclick='return lz()'>%s</span><span class=b id=pq onclick='return pq()'>%s</span><span class=b id=ld onclick='return ld()'>%s</span></div>",
+  snprintf(l, sizeof(l), "</select><span class=b id=lz onclick='return lz()'>%s</span><span class=b id=pq onclick='return pq()'>%s</span><span class=b id=ld onclick='return ld()'>%s</span><a class=b href='/consola' target=_blank style='text-decoration:none'>Ver Consola</a></div>",
            m8axPantallaOn ? "Apagar Pantalla" : "Encender Pantalla", m8axParp ? "Parar Parpadeo" : "Parpadear 60 s",
            m8axLedsApagados ? "Encender LEDs" : "Apagar LEDs");
   webEnv(l);
-  snprintf(l, sizeof(l), "<div class=m><span class=b id=au onclick='return au()'>%s</span></div>",
+  snprintf(l, sizeof(l), "<div class=m style='display:flex;align-items:center;flex-wrap:wrap;gap:8px'><span class=b id=au onclick='return au()' style='margin:0'>%s</span>",
            autoPantallas ? "Parar Automático" : "Activar Automático");
   webEnv(l);
+  {
+    char mc[5];
+    webMac4(mc);
+    String hr0 = mineria.currentHashRate;
+    if (hr0.length() == 0 || hr0.length() > 12)
+      hr0 = "0";
+    snprintf(l, sizeof(l), "<span style='margin-left:auto;padding:6px 16px;background:#f7931a;color:#0f1419;border-radius:8px;text-align:center;line-height:1.15'>"
+                           "<b id=hr style='font-size:26px;white-space:nowrap'>%s KH/s</b><br><small>MAC %s</small></span></div>",
+             hr0.c_str(), mc);
+    webEnv(l);
+  }
   snprintf(l, sizeof(l), "<div class=m><span class=b id=nc onclick='return nc()'>%s</span><br>De 20:00 a 08:00</div>",
            m8axNoche == 0 ? "Noche: NO" : m8axNoche == 1 ? "Noche: 25%"
                                                          : "Noche: APAGADA");
@@ -4127,6 +4283,57 @@ static void webTelegram()
     tgIntervaloCambiado = true;
   }
   web.send(200, "text/plain; charset=utf-8", "OK");
+}
+
+static const char CONSOLA_HTML[] PROGMEM =
+    "<!doctype html><meta charset=utf-8><title>Consola M8AX</title>"
+    "<meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<style>html,body{margin:0;height:100%;background:#0c0c0c;color:#33ff66;font:14px Consolas,monospace}"
+    "#t{position:fixed;top:0;left:0;right:0;background:#1b1b1b;padding:6px;border-bottom:1px solid #333}"
+    "#t button{margin-right:6px;padding:4px 10px;cursor:pointer}"
+    "#o{margin:0;padding:44px 8px 8px;white-space:pre-wrap;word-break:break-all}</style>"
+    "<div id=t><button id=p>Pausa</button><button id=l>Limpiar</button>"
+    "<button id=d>Descargar</button><label><input type=checkbox id=a checked> Autoscroll</label></div>"
+    "<pre id=o></pre>"
+    "<script>"
+    "var pos=0,pausa=false,dec=new TextDecoder(),o=document.getElementById('o');"
+    "p.onclick=function(){pausa=!pausa;p.textContent=pausa?'Seguir':'Pausa'};"
+    "l.onclick=function(){o.textContent=''};"
+    "d.onclick=function(){var b=new Blob([o.textContent],{type:'text/plain'}),u=document.createElement('a');"
+    "u.href=URL.createObjectURL(b);u.download='consola.txt';u.click()};"
+    "function pide(){if(pausa)return setTimeout(pide,500);"
+    "fetch('/c?d='+pos,{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;var n=r.headers.get('X-Pos');"
+    "return r.arrayBuffer().then(function(b){return[n,b]})}).then(function(x){"
+    "pos=parseInt(x[0]);if(x[1].byteLength){o.textContent+=dec.decode(x[1],{stream:true});"
+    "if(o.textContent.length>200000)o.textContent=o.textContent.slice(-100000);"
+    "if(a.checked)window.scrollTo(0,document.body.scrollHeight)}"
+    "setTimeout(pide,x[1].byteLength>=1024?50:800)}).catch(function(){setTimeout(pide,2000)})}"
+    "pide();"
+    "</script>";
+
+static void webConsolaPag()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  if (!Consola.activar())
+    return web.send(503, "text/plain; charset=utf-8", "Sin RAM Para La Consola");
+  web.send_P(200, "text/html; charset=utf-8", CONSOLA_HTML);
+}
+
+static void webConsolaDatos()
+{
+  if (!web.authenticate(WEB_USER, WEB_PASS))
+    return web.requestAuthentication();
+  if (!Consola.activar())
+    return web.send(503, "text/plain; charset=utf-8", "Sin RAM Para La Consola");
+  char out[1025]; // En pila, Solo Durante La Petición
+  uint32_t nueva;
+  uint32_t desde = strtoul(web.arg("d").c_str(), nullptr, 10);
+  size_t n = Consola.leer(desde, out, 1024, nueva);
+  out[n] = 0;
+  web.sendHeader("X-Pos", String(nueva));
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "text/plain; charset=utf-8", out);
 }
 
 static void webEstado()
@@ -4396,7 +4603,7 @@ static void webListar()
     web.send(200, "text/html; charset=utf-8", "");
     web.sendContent(WEB_CSS, sizeof(WEB_CSS) - 1);
     webBarra();
-    webEnv("<div class=m><b>Pantalla Pesada: Elige Otra Para Ver La SD</b></div></main>");
+    webEnv("<div class=m><span class=b style='float:right;margin:0;background:#d32f2f;color:#fff' onclick='return rm()'>Reiniciar Minero</span><b>Pantalla Pesada: Elige Otra Para Ver La SD</b></div></main>");
     web.sendContent("");
     return;
   }
@@ -4530,11 +4737,18 @@ static void webListar()
   const char *tipo = SD.cardType() == CARD_MMC ? "MMC" : SD.cardType() == CARD_SD ? "SDSC"
                                                                                   : "SDHC/SDXC";
   unsigned long min = (unsigned long)(esp_timer_get_time() / 60000000ULL);
+  char nsd[96] = "", etq[16], etqE[64], mc[5];
+  if (sdEtiqueta(etq, sizeof(etq))) // solo sale si la tarjeta tiene nombre
+  {
+    webEsc(etqE, sizeof(etqE), etq);
+    snprintf(nsd, sizeof(nsd), " &middot; Nombre %s", etqE);
+  }
+  webMac4(mc);
   snprintf(l, sizeof(l),
            "<div class=f>%d Carpetas &middot; %d Archivos &middot; %s En Esta Carpeta<br>"
-           "Tarjeta %s %s &middot; Usado %s &middot; Libre %s<br>"
-           "RAM Libre %u KB &middot; WiFi %d dBm &middot; Activo %lud %02luh %02lum</div></main>",
-           nd, nf, tam, tipo, tar, u, v, (unsigned)(ESP.getFreeHeap() / 1024), WiFi.RSSI(), min / 1440, (min / 60) % 24, min % 60);
+           "Tarjeta %s %s%s &middot; Usado %s &middot; Libre %s<br>"
+           "RAM Libre %u KB &middot; WiFi %d dBm &middot; Activo %lud %02luh %02lum &middot; MAC %s</div></main>",
+           nd, nf, tam, tipo, tar, nsd, u, v, (unsigned)(ESP.getFreeHeap() / 1024), WiFi.RSSI(), min / 1440, (min / 60) % 24, min % 60, mc);
   webEnv(l);
   web.sendContent("");
   webSdCierra();
@@ -4586,6 +4800,7 @@ static void webReinicia()
 void webAtender()
 {
   m8axParpadeoTick();
+  Consola.vigila();
   if (ESP.getMaxAllocHeap() < WEB_RAM_MIN)
     return;
   static bool iniciado = false;
@@ -4607,6 +4822,9 @@ void webAtender()
     web.on("/m", HTTP_POST, webMensaje, webMensajeSube);
     web.on("/a", HTTP_POST, webAuto);
     web.on("/e", webEstado);
+    web.on("/consola", webConsolaPag);
+    web.on("/c", webConsolaDatos);
+    web.on("/h", webHash);
     web.on("/t", HTTP_POST, webTelegram);
     web.onNotFound(webNoEncontrado);
     web.begin();
@@ -27976,7 +28194,7 @@ static void liberaPantallasMem()
 
 // ---- Envío de Telegram en pantallas pesadas ----
 // Pantallas ligeras entre las que se elige al aparcar para enviar el Telegram
-static const int TG_PANTALLAS_LIGERAS[] = {46, 45, 10, 6, 13, 38, 5, 27}; // Gracias, QR Bitcoin, Reloj Rico/No Rico, Astronomía, Calendario, Acuario, Estación Meteorológica, Pong
+static const int TG_PANTALLAS_LIGERAS[] = {46, 45, 10, 6, 13, 38, 5, 27, 47, 22}; // Gracias, QR Bitcoin, Reloj Rico/No Rico, Astronomía, Calendario, Acuario, Estación Meteorológica, Pong, Cine MSX, Tetris
 #define TG_NUM_LIGERAS ((int)(sizeof(TG_PANTALLAS_LIGERAS) / sizeof(TG_PANTALLAS_LIGERAS[0])))
 static int tgPantallaLigera = 46;   // la elegida en cada envío
 #define TG_ESPERA_VUELTA_MS 10000UL // espera tras enviar, antes de volver a la pesada
@@ -28399,6 +28617,11 @@ void esp32_2432S028R_AnimateCurrentScreen(unsigned long frame)
   }
   webAtender();
   m46Vigila();
+  if (sosSonando && currentDisplayDriver->current_cyclic_screen != SOS_IDX)
+  {
+    sosSonando = false;
+    sndNota(0, 0); // se salió de la S O S a mitad de un pitido
+  }
   migaPantalla = (uint8_t)currentDisplayDriver->current_cyclic_screen;
   uncontadormas++;
   if (uncontadormas % 5 == 0)
@@ -29243,7 +29466,969 @@ void esp32_2432S028R_PreciosScreen(unsigned long mElapsed)
   manejandoLeds(mineria.currentHashRate.toFloat());
 }
 
-CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_BTCGraficaScreen, esp32_2432S028R_HalvingScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_PreciosScreen, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4, esp32_2432S028R_MensajeScreen};
+/****************************************************************************************************************
+ *
+ *   Escrito por: M8AX
+ *
+ *   Descripción: CINE MSX - "El Minero De M8AX" ( película de 1 minuto en bucle )
+ *   ------------------------------------------------------------------------------
+ *
+ *   Arriba: fecha y hora a la izquierda y hashrate a la derecha. Debajo, la película a 160x112 puntos ampliados x2.
+ *
+ *   RAM: nada de TFT_eSprite ni malloc. Los dibujos están en flash y la imagen se compone LÍNEA A LÍNEA en dos
+ *   buffers pequeños en la pila ( 960 bytes ), así no hay parpadeo ni hacen falta bloques grandes de RAM.
+ *
+ ****************************************************************************************************************/
+
+#define CINE_W 160
+#define CINE_H 112
+#define CINE_Y0 16         // primera fila de la película en la pantalla
+#define CINE_DUR 60000UL   // duración total
+#define CINE_FRAME_MS 90UL // ~11 fotogramas por segundo
+#define CINE_SLICE_MS 1000UL
+
+// Paleta MSX ( TMS9918 ) en RGB565
+#define CN_NEG 0x0000
+#define CN_VER 0x2648
+#define CN_VERC 0x5EEF
+#define CN_AZU 0x52BD
+#define CN_AZUC 0x7BBF
+#define CN_ROJO 0xD28A
+#define CN_ROJC 0xFBCF
+#define CN_CIAN 0x475E
+#define CN_AMA 0xD60A
+#define CN_AMAC 0xE670
+#define CN_VERO 0x2584
+#define CN_MAG 0xCAD7
+#define CN_GRIS 0xCE59
+#define CN_BLA 0xFFFF
+#define CN_PIEL 0xFE52
+#define CN_MARR 0x8A22
+#define CN_NARA 0xFC60
+#define CN_NOCHE 0x0009
+
+static uint16_t *cineL = NULL; // línea que se está componiendo ( apunta a un buffer de la pila )
+static int cineFila = 0, cineOx = 0, cineOy = 0;
+static unsigned long cineT0 = 0, cineVisto = 0;
+static char cineHoraUlt[40] = "", cineHashUlt[20] = "";
+
+// ---- Sprites ( en flash ) ----
+static const char *const CINE_CABEZA[9] = {
+    "...hhhhhh...", "..hhhhhhhh..", "..hhsssssh..", "..hsssssss..", "..sskssks...",
+    "..ssssssss..", "..ssssssss..", "...ssrrss...", "....ssss...."};
+static const char *const CINE_QUIETO[7] = {
+    "..cccccccc..", ".cccccccccc.", ".sccccccccs.", ".s.cccccc.s.", "...nnnnnn...", "...nn..nn...", "..kkk..kkk.."};
+static const char *const CINE_ANDA1[7] = {
+    "..cccccccc..", ".cccccccccc.", "sccccccccccs", "...cccccc...", "...nnnnnn...", "..nn....nn..", ".kkk....kkk."};
+static const char *const CINE_ANDA2[7] = {
+    "..cccccccc..", "..cccccccc..", "..csccccsc..", "...cccccc...", "....nnnn....", "....nnnn....", "....kkkkk..."};
+static const char *const CINE_FIESTA[7] = {
+    "cccccccccccc", "..cccccccc..", "..cccccccc..", "...cccccc...", "...nnnnnn...", "..nn....nn..", ".kk......kk."};
+static const char *const CINE_GATO[8] = {
+    "o.o.......", "ooo.......", "kok.....o.", "ooo.....o.", ".ooooooo..", ".oooooooo.", ".oooooooo.", ".o.o..o.o."};
+static const char *const CINE_MONEDA[8] = {
+    "..yyyy..", ".ykkkyy.", "yykyykyy", "yykkkyyy", "yykyykyy", "yykyykyy", ".ykkkyy.", "..yyyy.."};
+
+// ---- Primitivas: cada una solo pinta su trozo de la línea actual ----
+static void cineR(int x, int y, int w, int h, uint16_t c)
+{
+  x += cineOx;
+  y += cineOy;
+  if (cineFila < y || cineFila >= y + h)
+    return;
+  int a = x < 0 ? 0 : x, b = x + w > CINE_W ? CINE_W : x + w;
+  for (; a < b; a++)
+    cineL[a] = c;
+}
+
+static void cineS(const char *const *d, int filas, int x, int y, int esc, bool flip, uint16_t camisa)
+{
+  const int rel = cineFila - (y + cineOy);
+  if (rel < 0 || rel >= filas * esc)
+    return;
+  const char *f = d[rel / esc];
+  const int an = strlen(f);
+  for (int i = 0; i < an; i++)
+  {
+    uint16_t c;
+    switch (f[flip ? an - 1 - i : i])
+    {
+    case 'h':
+      c = CN_MARR;
+      break;
+    case 's':
+      c = CN_PIEL;
+      break;
+    case 'k':
+      c = CN_NEG;
+      break;
+    case 'r':
+      c = CN_ROJO;
+      break;
+    case 'c':
+      c = camisa;
+      break;
+    case 'n':
+      c = CN_AZU;
+      break;
+    case 'o':
+      c = CN_NARA;
+      break;
+    case 'y':
+      c = CN_AMA;
+      break;
+    default:
+      continue;
+    }
+    cineR(x + i * esc, y + rel / esc * esc, esc, esc, c);
+  }
+}
+
+// Letra 3x5: cada dígito octal es una fila
+static uint16_t cineGlifo(char c)
+{
+  static const uint16_t L[26] = {025755, 065656, 034443, 065556, 074647, 074644, 034553, 055755, 072227,
+                                 011152, 055655, 044447, 057755, 065555, 025552, 065644, 025563, 065655,
+                                 034216, 072222, 055557, 055552, 055775, 055255, 055222, 071247};
+  static const uint16_t N[10] = {075557, 026227, 061247, 061216, 055711, 074616, 034652, 071222, 025252, 025316};
+  if (c >= 'A' && c <= 'Z')
+    return L[c - 'A'];
+  if (c >= '0' && c <= '9')
+    return N[c - '0'];
+  switch (c)
+  {
+  case '!':
+    return 022202;
+  case '?':
+    return 061202;
+  case '.':
+    return 000002;
+  case ',':
+    return 000024;
+  case ':':
+    return 002020;
+  case '-':
+    return 000700;
+  case '+':
+    return 002720;
+  case '~':
+    return 070655; // Ñ
+  }
+  return 0;
+}
+
+static void cineTxt(const char *s, int x, int y, uint16_t col, int esc)
+{
+  const int rel = cineFila - (y + cineOy);
+  if (rel < 0 || rel >= 5 * esc)
+    return;
+  const int f = rel / esc;
+  for (; *s; s++, x += 4 * esc)
+  {
+    const int bits = (cineGlifo(*s) >> (3 * (4 - f))) & 7;
+    for (int i = 0; i < 3; i++)
+      if (bits & (4 >> i))
+        cineR(x + i * esc, y + f * esc, esc, esc, col);
+  }
+}
+
+static void cineCentro(const char *s, int y, uint16_t col, int esc)
+{
+  cineTxt(s, (CINE_W - ((int)strlen(s) * 4 - 1) * esc) / 2, y, col, esc);
+}
+
+static void cineRotulo(const char *s, uint16_t col)
+{
+  cineR(0, 96, CINE_W, 16, CN_NEG);
+  cineR(2, 97, CINE_W - 4, 1, CN_AZUC);
+  cineR(2, 110, CINE_W - 4, 1, CN_AZUC);
+  cineCentro(s, 101, col, 1);
+}
+
+// M de 5 columnas, para que en grande se lea bien
+static void cineM(int x, int y, int esc, uint16_t col)
+{
+  static const uint8_t M5[5] = {17, 27, 21, 17, 17};
+  for (int f = 0; f < 5; f++)
+    for (int i = 0; i < 5; i++)
+      if (M5[f] & (16 >> i))
+        cineR(x + i * esc, y + f * esc, esc, esc, col);
+}
+
+// Premio del bloque en satoshis: empieza en 50 BTC y se divide entre 2 cada 210000 bloques ( halving )
+static uint64_t cinePremio()
+{
+  const long altura = alturabloque.toInt(); // la que ya tenga el minero, no se pide nada a internet
+  long n;
+  if (altura > 0)
+    n = altura / 210000L;
+  else // todavía sin altura: se calcula por la fecha ( el próximo halving cae hacia abril de 2028 )
+    n = ((uint32_t)timeClient.getEpochTime() < 1838000000UL) ? 4 : 5;
+  return n >= 33 ? 0 : (5000000000ULL >> n); // a partir del halving 33 ya no hay subsidio
+}
+
+// "BOOM!" gigante
+static void cineBoom(int y, uint16_t col)
+{
+  cineTxt("BOO", 17, y, col, 6);
+  cineM(89, y, 6, col);
+  cineTxt("!", 125, y, col, 6);
+}
+
+static inline uint32_t cineAzar(uint32_t i) { return (i * 2654435761UL) >> 8; }
+
+static void cineEstrellas(uint32_t t, int alto)
+{
+  for (int i = 0; i < 26; i++)
+  {
+    const uint32_t a = cineAzar(i + 7);
+    if (((t / 300) + i) % 7)
+      cineR(a % CINE_W, (a >> 8) % alto, 1, 1, (i % 3) ? CN_BLA : CN_AMAC);
+  }
+}
+
+// M8AX: pose 0 quieto, 1 andando, 2 de fiesta. cara 0 normal, 1 dormido, 2 boca abierta
+static void cineTipo(int x, int y, int pose, uint32_t t, bool flip, uint16_t camisa, int cara)
+{
+  const char *const *cuerpo = CINE_QUIETO;
+  if (pose == 1)
+    cuerpo = ((t / 180) & 1) ? CINE_ANDA1 : CINE_ANDA2;
+  if (pose == 2)
+  {
+    cuerpo = CINE_FIESTA;
+    const int sube = ((t / 200) & 1) * 4;
+    cineR(x, y + 6 + sube, 2, 14 - sube, CN_PIEL); // brazos arriba
+    cineR(x + 22, y + 10 - sube, 2, 10 + sube, CN_PIEL);
+  }
+  cineS(CINE_CABEZA, 9, x, y, 2, flip, camisa);
+  cineS(cuerpo, 7, x, y + 18, 2, flip, camisa);
+  const int ox = flip ? 2 : 0;
+  if (cara == 1)
+  {
+    cineR(x + 8 - ox, y + 8, 8, 2, CN_PIEL);
+    cineR(x + 8 - ox, y + 9, 3, 1, CN_NEG);
+    cineR(x + 14 - ox, y + 9, 3, 1, CN_NEG);
+  }
+  if (cara == 2)
+    cineR(x + 10, y + 13, 4, 4, CN_NEG);
+}
+
+// El minero: una CYD con pantalla y led
+static void cineMinero(int x, int y, uint32_t t, int estado) // 0 apagado, 1 minando, 2 ¡bloque!
+{
+  cineR(x, y, 22, 16, CN_AMA); // placa amarilla de la CYD
+  cineR(x, y, 1, 1, CN_NEG);   // agujeros de las esquinas
+  cineR(x + 21, y, 1, 1, CN_NEG);
+  cineR(x, y + 15, 1, 1, CN_NEG);
+  cineR(x + 21, y + 15, 1, 1, CN_NEG);
+  cineR(x - 2, y + 6, 2, 4, CN_GRIS); // USB
+  cineR(x + 2, y + 2, 18, 10, CN_NEG);
+  if (estado == 1)
+    for (int i = 0; i < 4; i++)
+      cineR(x + 3, y + 3 + i * 2, 3 + cineAzar(t / 180 + i) % 13, 1, CN_VER);
+  if (estado == 2)
+  {
+    cineR(x + 2, y + 2, 18, 10, ((t / 150) & 1) ? CN_VERC : CN_BLA);
+    cineTxt("OK!", x + 6, y + 4, CN_NEG, 1);
+  }
+  if (estado)
+    cineR(x + 17, y + 13, 2, 2, ((t / 400) & 1) ? CN_ROJC : CN_VERC);
+}
+
+// Habitación: pared, ventana ( día o noche ), mesa y suelo
+static void cineCuarto(uint32_t t, bool noche)
+{
+  cineR(0, 0, CINE_W, 92, noche ? 0x2109 : 0x9CD6);
+  cineR(0, 92, CINE_W, 4, CN_MARR);
+  cineR(10, 12, 40, 32, CN_BLA);
+  cineR(12, 14, 36, 28, noche ? CN_NOCHE : CN_CIAN);
+  if (noche)
+  {
+    cineR(38, 18, 6, 8, CN_AMAC);
+    cineR(37, 19, 8, 6, CN_AMAC);
+    cineR(17, 20, 1, 1, CN_BLA);
+    cineR(27, 34, 1, 1, CN_BLA);
+  }
+  else
+  {
+    cineR(36, 18, 8, 8, CN_AMA);
+    cineR(16 + (t / 500) % 14, 30, 12, 4, CN_BLA);
+  }
+  cineR(29, 14, 2, 28, CN_BLA);
+  cineR(98, 68, 52, 4, CN_NARA); // mesa
+  cineR(102, 72, 4, 20, CN_MARR);
+  cineR(142, 72, 4, 20, CN_MARR);
+}
+
+static void cineCalle(uint32_t t, int scroll)
+{
+  cineR(0, 0, CINE_W, 80, CN_CIAN);
+  cineR(20 + (t / 300) % 120, 8, 22, 5, CN_BLA);
+  cineR(26 + (t / 300) % 120, 5, 10, 3, CN_BLA);
+  for (int i = 0; i < 6; i++)
+  {
+    const int x = ((i * 36 - scroll) % 216 + 216) % 216 - 36;
+    const int h = 24 + cineAzar(i + 3) % 26;
+    cineR(x, 80 - h, 30, h, (i & 1) ? CN_ROJO : CN_AZUC);
+    for (int v = 0; v < 6; v++)
+      cineR(x + 5 + (v % 3) * 8, 84 - h + (v / 3) * 9, 4, 5, CN_AMAC);
+  }
+  cineR(0, 80, CINE_W, 12, CN_GRIS);
+  cineR(0, 92, CINE_W, 4, CN_VERO);
+}
+
+// ---- La película. Se llama una vez por cada línea; t = milisegundos desde el principio ----
+static void cineEscena(uint32_t t)
+{
+  char b[44];
+  if (t < 6000) // TÍTULOS
+  {
+    cineEstrellas(t, 96);
+    cineCentro("M8AX PRESENTA", 8, CN_AZUC, 1);
+    if (t > 800)
+    {
+      cineTxt("EL", 24, 22, CN_AMA, 3);
+      cineM(60, 22, 3, CN_AMA);
+      cineTxt("INERO", 78, 22, CN_AMA, 3);
+    }
+    if (t > 1600)
+    {
+      cineTxt("DE", 36, 42, CN_AMA, 3);
+      cineM(72, 42, 3, CN_AMA);
+      cineTxt("8AX", 90, 42, CN_AMA, 3);
+    }
+    if (t > 2600)
+      cineS(CINE_MONEDA, 8, 68, 66, 3, ((t / 300) & 1), 0);
+    cineRotulo("UNA PELICULA DE ESPERAR MUCHO", CN_BLA);
+  }
+  else if (t < 14000) // LA COMPRA
+  {
+    const uint32_t s = t - 6000;
+    cineCalle(t, 0);
+    cineR(100, 38, 50, 54, CN_MARR); // puesto
+    for (int i = 0; i < 7; i++)
+      cineR(96 + i * 8, 34, 8, 10, (i & 1) ? CN_BLA : CN_ROJO);
+    cineTxt("MINEROS CYD", 103, 47, CN_AMAC, 1);
+    cineTipo(116, 52, 0, t, true, CN_VERO, 0); // vendedor
+    cineR(98, 74, 54, 18, CN_NARA);
+    const int x = s < 2800 ? -24 + (int)(s * 94 / 2800) : 70;
+    cineTipo(x, 60, s < 2800 ? 1 : 0, t, false, CN_ROJO, 0);
+    if (s > 3000 && s < 4600) // va la moneda...
+      cineS(CINE_MONEDA, 8, 90 + (s - 3000) * 30 / 1600, 56 - ((s / 200) & 1) * 3, 1, false, 0);
+    if (s > 4800) // ...y viene el minero
+      cineMinero(s < 6200 ? 112 - (int)((s - 4800) * 42 / 1400) : 70, 58, t, 0);
+    cineRotulo(s < 3000 ? "UN DIA, M8AX SE ANIMA..." : (s < 5800 ? "COMPRA UN MINERO CYD M8AX" : "Y SALE MAS CONTENTO QUE NADA!"), CN_BLA);
+  }
+  else if (t < 20000) // A CASA Y ENCHUFAR
+  {
+    const uint32_t s = t - 14000;
+    if (s < 3000)
+    {
+      cineCalle(t, s / 30);
+      cineTipo(68, 60, 1, t, false, CN_ROJO, 0);
+      cineMinero(69, 43, t, 0);
+      cineRotulo("SE VA A CASA CONTENTISIMO", CN_BLA);
+    }
+    else
+    {
+      cineCuarto(t, false);
+      cineTipo(68, 60, 0, t, false, CN_ROJO, 0);
+      cineR(122, 60, 2, 8, CN_NEG);
+      cineMinero(112, 52, t, s > 4200 ? 1 : 0);
+      cineRotulo(s > 4200 ? "Y A MINAR!" : "LO ENCHUFA...", CN_AMAC);
+    }
+  }
+  else if (t < 28000) // MIRA Y MIRA
+  {
+    const uint32_t s = t - 20000;
+    cineCuarto(t, false);
+    cineMinero(112, 52, t, 1);
+    cineR(70, 68, 3, 24, CN_MARR); // silla
+    cineR(70, 84, 16, 3, CN_MARR);
+    cineTipo(74, 60, 0, t, false, CN_ROJO, (s % 2200) > 2000 ? 1 : 0);
+    cineR(72, 12, 17, 17, CN_BLA); // reloj de pared
+    cineR(80, 20, 1, 1, CN_NEG);
+    const int p = (s / 150) % 4;
+    static const int8_t DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};
+    for (int i = 1; i < 7; i++)
+      cineR(80 + DX[p] * i, 20 + DY[p] * i, 1, 1, CN_NEG);
+    cineRotulo(s < 2600 ? "LO MIRA..." : (s < 5200 ? "Y LO MIRA..." : "Y LO VUELVE A MIRAR..."), CN_BLA);
+  }
+  else if (t < 37000) // PASAN LOS DÍAS
+  {
+    const uint32_t s = t - 28000;
+    const int dia = 1 + (int)((uint64_t)s * s / 222000UL); // cada vez más deprisa
+    const bool noche = (s / 600) & 1;
+    cineCuarto(t, noche);
+    cineMinero(112, 52, t, 1);
+    cineTipo(74, 60, 0, t, false, CN_ROJO, s > 5000 ? 1 : 0);
+    const int barba = s / 1100; // la barba crece
+    cineR(80, 74, 12, barba > 4 ? 4 : barba, CN_GRIS);
+    if (barba > 4)
+      cineR(82, 78, 8, barba - 4, CN_GRIS);
+    cineR(104, 10, 46, 24, CN_BLA); // calendario
+    cineR(104, 10, 46, 7, CN_ROJO);
+    cineTxt("DIA", 121, 11, CN_BLA, 1);
+    snprintf(b, sizeof(b), "%d", dia);
+    cineTxt(b, 127 - (int)strlen(b) * 4, 21, CN_NEG, 2);
+    if (s > 6000) // telaraña
+      for (int i = 0; i < 18; i++)
+      {
+        cineR(159 - i, i, 1, 1, CN_BLA);
+        cineR(159 - i, 8, 1, 1, CN_GRIS);
+        cineR(150, i, 1, 1, CN_GRIS);
+      }
+    cineRotulo(s < 3000 ? "Y NADA." : (s < 6000 ? "NADA DE NADA..." : "NI UN MISERO BLOQUE"), CN_BLA);
+  }
+  else if (t < 42500) // LA NOCHE TRANQUILA
+  {
+    const uint32_t s = t - 37000;
+    cineCuarto(t, true);
+    cineMinero(112, 52, t, s > 4200 ? 2 : 1);
+    cineTipo(74, 60, 0, t, false, CN_ROJO, s > 4700 ? 2 : 1);
+    cineR(80, 74, 12, 4, CN_GRIS);
+    cineR(82, 78, 8, 4, CN_GRIS);
+    cineS(CINE_GATO, 8, 30, 76, 2, false, 0);
+    if (s < 4600)
+      for (int i = 0; i < 3; i++)
+      {
+        const int f = (s / 80 + i * 10) % 30;
+        cineTxt("Z", 96 + f / 3 + i * 2, 58 - f, CN_BLA, 1);
+      }
+    else
+      cineCentro("!!", 40, CN_AMA, 3);
+    cineRotulo(s < 2500 ? "HASTA QUE UNA NOCHE..." : (s < 4200 ? "MIENTRAS RONCABA..." : "PIII! PIII! PIII!"), s < 4200 ? CN_BLA : CN_VERC);
+  }
+  else if (t < 47000) // ¡¡BOOM!!
+  {
+    const uint32_t s = t - 42500;
+    cineR(0, 0, CINE_W, CINE_H, (s < 600 && ((s / 100) & 1) == 0) ? CN_BLA : CN_NOCHE);
+    for (int i = 0; i < 48; i++) // explosión de chispas
+    {
+      static const int8_t VX[12] = {10, 9, 5, 0, -5, -9, -10, -9, -5, 0, 5, 9};
+      static const int8_t VY[12] = {0, 5, 9, 10, 9, 5, 0, -5, -9, -10, -9, -5};
+      const int r = ((s / 14) + i * 9) % 100;
+      cineR(80 + VX[i % 12] * r / 9, 40 + VY[i % 12] * r / 13, 3, 3, (i % 3 == 0) ? CN_ROJC : ((i % 3 == 1) ? CN_AMA : CN_NARA));
+    }
+    cineBoom(22, CN_NEG);
+    cineBoom(20, ((s / 200) & 1) ? CN_AMAC : CN_BLA);
+    if (s > 1500)
+      cineCentro("BLOQUE VALIDO!", 64, CN_VERC, 2);
+    if (s > 2600)
+    {
+      const uint64_t sats = cinePremio();
+      if (sats == 0)
+        cineCentro("SOLO COMISIONES!", 80, CN_AMA, 2);
+      else
+      {
+        int n = snprintf(b, sizeof(b), "+%lu.%08lu", (unsigned long)(sats / 100000000ULL), (unsigned long)(sats % 100000000ULL));
+        while (b[n - 1] == '0') // fuera los ceros de la derecha
+          n--;
+        if (b[n - 1] == '.')
+          n--;
+        strcpy(b + n, " BTC");
+        cineCentro(b, 80, CN_AMA, 2);
+      }
+    }
+    cineRotulo("EL MINERO LO HA CLAVADO!", CN_BLA);
+  }
+  else if (t < 55500) // FIESTA
+  {
+    const uint32_t s = t - 47000;
+    static const uint16_t LUZ[6] = {CN_MAG, CN_AZU, CN_VERO, CN_ROJO, CN_AMA, CN_CIAN};
+    cineR(0, 0, CINE_W, 70, CN_NOCHE);
+    for (int i = 0; i < 16; i++) // pista de baile
+      cineR((i % 8) * 20, 70 + (i / 8) * 13, 20, 13, LUZ[(i + i / 8 + s / 250) % 6]);
+    cineR(79, 0, 2, 6, CN_GRIS); // bola de discoteca
+    cineR(73, 6, 14, 12, CN_GRIS);
+    for (int i = 0; i < 6; i++)
+      cineR(74 + (cineAzar(i + s / 150) % 12), 7 + (cineAzar(i * 5 + s / 150) % 10), 2, 2, CN_BLA);
+    cineCentro("FIESTA!", 26, LUZ[(s / 200) % 6], 4);
+    const int salto = ((s / 250) & 1) * 4;
+    cineTipo(68, 58 - salto, 2, t, false, CN_ROJO, 2);
+    cineTipo(22, 54 + salto, 2, t + 200, false, CN_AZUC, 0);
+    cineTipo(114, 54 + salto, 2, t + 200, true, CN_VERC, 0);
+    cineS(CINE_GATO, 8, 144, 78 - salto * 2, 1, true, 0);
+    cineS(CINE_GATO, 8, 4, 70 + salto * 2, 2, false, 0);
+    for (int i = 0; i < 40; i++) // confeti
+    {
+      const uint32_t a = cineAzar(i + 11);
+      cineR((a + s / 90 * (i & 1)) % CINE_W, ((a >> 8) + s / (30 + i % 25)) % 96, 2, 2, LUZ[i % 6]);
+    }
+    cineRotulo(s < 4200 ? "M8AX ES EL REY DEL BARRIO!" : "HASTA EL GATO ES RICO!", CN_AMAC);
+  }
+  else // FINAL
+  {
+    const uint32_t s = t - 55500;
+    cineEstrellas(t, 96);
+    if (s < 2500)
+    {
+      cineTipo(68, 46, 0, t, false, CN_AMA, 0);
+      cineR(72, 52, 16, 3, CN_NEG); // gafas de sol
+      cineMinero(96, 56, t, 1);
+      cineCentro("Y AL DIA SIGUIENTE...", 14, CN_BLA, 1);
+      cineRotulo("SE COMPRO OTRA CYD M8AX", CN_AMAC);
+    }
+    else
+    {
+      cineCentro("FIN", 30, CN_AMA, 8);
+      cineRotulo("NO DEJES DE MINAR - BY M8AX", CN_BLA);
+    }
+  }
+}
+
+static void cinePinta(uint32_t t)
+{
+  uint16_t linea[CINE_W], doble[CINE_W * 2];
+  cineL = linea;
+  cineOx = cineOy = 0;
+  if (t >= 42500 && t < 44300) // temblor del BOOM
+  {
+    cineOx = (int)(cineAzar(t / 70) % 7) - 3;
+    cineOy = (int)(cineAzar(t / 70 + 99) % 5) - 2;
+  }
+  const bool swapAnt = tft.getSwapBytes();
+  tft.setSwapBytes(true);
+  tft.startWrite();
+  tft.setAddrWindow(0, CINE_Y0, CINE_W * 2, CINE_H * 2);
+  for (cineFila = 0; cineFila < CINE_H; cineFila++)
+  {
+    memset(linea, 0, sizeof(linea));
+    cineEscena(t);
+    for (int x = 0; x < CINE_W; x++)
+      doble[x * 2] = doble[x * 2 + 1] = linea[x];
+    tft.pushPixels(doble, CINE_W * 2);
+    tft.pushPixels(doble, CINE_W * 2);
+  }
+  tft.endWrite();
+  tft.setSwapBytes(swapAnt);
+  cineL = NULL;
+}
+
+// Fecha y hora a la izquierda, hashrate a la derecha. Solo repinta lo que cambia
+static void cineCabecera()
+{
+  char hora[40], hash[20];
+  const uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+  if (epoch > 1700000000UL)
+  {
+    struct tm ti;
+    m8axGmtime(epoch, &ti);
+    snprintf(hora, sizeof(hora), "%02d/%02d/%04d  %02d:%02d:%02d", ti.tm_mday, ti.tm_mon + 1, ti.tm_year + 1900, ti.tm_hour, ti.tm_min, ti.tm_sec);
+  }
+  else
+    snprintf(hora, sizeof(hora), "--/--/----  --:--:--");
+  snprintf(hash, sizeof(hash), "%s KH/s", mineria.currentHashRate.length() > 0 ? mineria.currentHashRate.c_str() : "---");
+
+  tft.setFreeFont(NULL);
+  tft.setTextFont(2);
+  tft.setTextSize(1);
+  if (strcmp(hora, cineHoraUlt) != 0)
+  {
+    strcpy(cineHoraUlt, hora);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextPadding(170);
+    tft.drawString(hora, 2, 0);
+  }
+  if (strcmp(hash, cineHashUlt) != 0)
+  {
+    strcpy(cineHashUlt, hash);
+    tft.setTextDatum(TR_DATUM);
+    tft.setTextColor(TFT_GREEN, TFT_BLACK);
+    tft.setTextPadding(100);
+    tft.drawString(hash, 318, 0);
+  }
+  tft.setTextPadding(0);
+  tft.setTextDatum(TL_DATUM);
+}
+
+void esp32_2432S028R_CineScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed);
+  const unsigned long entrada = millis();
+  if (cineVisto == 0 || (hasChangedScreen && entrada - cineVisto > 1500))
+    cineT0 = entrada; // al entrar, la película empieza desde el principio
+  if (hasChangedScreen || cineVisto == 0)
+  {
+    tft.fillRect(0, 0, 320, CINE_Y0, TFT_BLACK);
+    cineHoraUlt[0] = cineHashUlt[0] = 0;
+  }
+  hasChangedScreen = false;
+
+  unsigned long ultFoto = 0, ultDatos = entrada, lastTouchChk = 0;
+  bool enFiesta = false;
+
+  while (millis() - entrada < CINE_SLICE_MS)
+  {
+    unsigned long now = millis();
+
+    // ---- Táctil ( misma lógica que las demás pantallas ) ----
+    if (now - lastTouchChk >= 40 && now - previousTouchMillis >= 500)
+    {
+      lastTouchChk = now;
+      int16_t t_x, t_y;
+      if (touch.getXY(t_x, t_y))
+      {
+        previousTouchMillis = now;
+#if M46_AUTO
+        autoPantallas = false;
+#endif
+        bloqueAvisoActivo = false;
+        if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
+        {
+          cartelNoToques();
+          hasChangedScreen = true;
+        }
+        else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
+        {
+          esp32_2432S028R_AlternateScreenState();
+        }
+        else if (t_x > 160)
+        {
+          currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+        }
+        else
+        {
+          currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->current_cyclic_screen - 1;
+          if (currentDisplayDriver->current_cyclic_screen < 0)
+            currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->num_cyclic_screens - 1;
+        }
+        break;
+      }
+    }
+
+#if M46_AUTO
+    // Cambio automático cada 1 minuto ( justo lo que dura la película )
+    if (autoPantallas && millis() - lastAutoChange >= 60000UL)
+    {
+      currentDisplayDriver->current_cyclic_screen =
+          (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+      lastAutoChange = millis();
+      break;
+    }
+#endif
+
+    if (now - ultDatos >= 1000)
+    {
+      ultDatos = now;
+      mineria = getMiningData(mElapsed);
+    }
+
+    if (ultFoto == 0 || now - ultFoto >= CINE_FRAME_MS)
+    {
+      ultFoto = now;
+      const uint32_t t = (millis() - cineT0) % CINE_DUR;
+      cineCabecera();
+      cinePinta(t);
+
+      // LEDs: de colores durante el BOOM y la fiesta; el resto, como en las demás pantallas
+      if (t >= 42500 && t < 55500)
+      {
+        if (!enFiesta)
+          ledsLibres();
+        enFiesta = true;
+        const int c = (t / 200) % 6 + 1;
+        digitalWrite(LED_PIN, (c & 1) ? LOW : HIGH);
+        digitalWrite(LED_PIN_G, (c & 2) ? LOW : HIGH);
+        digitalWrite(LED_PIN_B, (c & 4) ? LOW : HIGH);
+      }
+      else
+      {
+        if (enFiesta)
+          pongLeds(false);
+        enFiesta = false;
+        manejandoLeds(mineria.currentHashRate.toFloat());
+        actualizaLeds();
+      }
+    }
+    webAtender();
+    delay(5);
+  }
+  if (enFiesta)
+    pongLeds(false);
+  cineVisto = millis();
+}
+
+/****************************************************************************************************************
+ *
+ *   Escrito por: M8AX
+ *
+ *   Descripción: S O S - Pantalla 50 ( la última ) para ESP32_2432S028R
+ *   -----------------------------------------------------------------------
+ *
+ *   Abajo a la izquierda: hora y fecha. Abajo a la derecha: el hashrate.
+ *   Todo el resto de la pantalla: S O S en Morse, todo el rato y solo en blanco y negro. La zona entera PARPADEA
+ *   en BLANCO: destello corto = punto, destello largo = raya, y negro en los silencios. En el centro queda
+ *   siempre escrito "S O S" ( en el color contrario al fondo ) para que se vea que es la pantalla de S O S.
+ *        S  · · ·     O  − − −     S  · · ·      ( tres cortos, tres largos, tres cortos )
+ *
+ *   Tiempos ( en milisegundos, se cambian arriba con los SOS_..._MS ):
+ *     punto = 150 ms encendido, raya = 450 ms encendido ( 3 puntos ), pausa entre destellos = 150 ms,
+ *     pausa entre letras = 300 ms ( el doble ) y, al acabar S O S, 900 ms antes de volver a empezar.
+ *     S = . . .    O = - - -    S = . . .       Una vuelta completa son 4,65 s: Morse rápido.
+ *   Las letras S O S del centro se dibujan con rectángulos ( no con el texto escalado, que tarda mucho ): así cada
+ *   cambio de blanco a negro es casi instantáneo y los puntos cortos se ven limpios.
+ *
+ *   El altavoz ( SC8002B, GPIO26 ) también habla en Morse: pitido de 1000 Hz con cada destello blanco y
+ *   silencio con el negro. Respeta el volumen de noche ( 20:00 a 08:00 ), no suena con la pantalla apagada, no
+ *   pisa la hora en punto ni los avisos, y se calla en cuanto sales de la pantalla.
+ *
+ *   Memoria: cero heap. Solo se repinta cuando cambia algo ( blanco / negro, el segundo o el hashrate ), así que
+ *   no parpadea ni gasta CPU. El táctil, el cambio automático y los LEDs son los de siempre.
+ *
+ *   En la versión PA el cambio automático se la salta ( igual que a Mensaje sin dibujo ): solo se ve entrando
+ *   a mano, con el táctil o con el selector de la web.
+ *
+ *   Va en la última posición de esp32_2432S028RCyclicScreens[] ( detrás de Mensaje ) y en WEB_PANT[].
+ *
+ ****************************************************************************************************************/
+
+#define SOS_PUNTO_MS 150 // punto: destello blanco corto
+#define SOS_RAYA_MS 450  // raya: destello blanco largo ( 3 puntos )
+#define SOS_PAUSA_MS 150 // negro entre dos destellos de la misma letra ( pausa pequeña )
+#define SOS_LETRA_MS 300 // negro entre una letra y la siguiente ( el doble que la pequeña )
+#define SOS_FIN_MS 900   // negro al acabar S O S, antes de volver a empezar
+#define SOS_TONO_HZ 1000 // tono del pitido ( el altavoz de la CYD es pequeño: por debajo de 800 Hz casi no suena )
+#define SOS_Y_BARRA 192  // y donde empieza la barra de abajo ( hora, fecha y hashrate )
+
+// Milisegundos: positivo = encendido ( blanco ), negativo = apagado ( negro )
+static const int16_t SOS_SEQ[] = {SOS_PUNTO_MS, -SOS_PAUSA_MS, SOS_PUNTO_MS, -SOS_PAUSA_MS, SOS_PUNTO_MS, -SOS_LETRA_MS, // S  . . .
+                                  SOS_RAYA_MS, -SOS_PAUSA_MS, SOS_RAYA_MS, -SOS_PAUSA_MS, SOS_RAYA_MS, -SOS_LETRA_MS,    // O  - - -
+                                  SOS_PUNTO_MS, -SOS_PAUSA_MS, SOS_PUNTO_MS, -SOS_PAUSA_MS, SOS_PUNTO_MS, -SOS_FIN_MS};  // S  . . .
+#define SOS_NSEQ ((int)(sizeof(SOS_SEQ) / sizeof(SOS_SEQ[0])))
+
+static unsigned long sosT0 = 0; // cuándo empezó la vuelta ( al entrar en la pantalla )
+static int8_t sosEstado = -1;   // -1 = sin pintar, 0 = negro, 1 = blanco
+static char sosHoraUlt[9] = "";
+static char sosFechaUlt[11] = "";
+static char sosHashUlt[16] = "";
+
+// Letra S o O hecha con rectángulos ( 64 x 112 px, trazo de 16 ): se pinta en un suspiro, sin texto escalado
+static void sosLetra(char c, int x, int y, uint16_t col)
+{
+  tft.fillRect(x, y, 64, 16, col);      // arriba
+  tft.fillRect(x, y + 96, 64, 16, col); // abajo
+  if (c == 'O')
+  {
+    tft.fillRect(x, y, 16, 112, col);      // izquierda
+    tft.fillRect(x + 48, y, 16, 112, col); // derecha
+  }
+  else // S
+  {
+    tft.fillRect(x, y, 16, 64, col);           // izquierda, arriba
+    tft.fillRect(x, y + 48, 64, 16, col);      // en medio
+    tft.fillRect(x + 48, y + 48, 16, 64, col); // derecha, abajo
+  }
+}
+
+// Pinta la zona de Morse en blanco ( encendido ) o en negro ( apagado ) con "S O S" en el centro, en el color contrario
+static void sosPintaMorse(bool encendido)
+{
+  const uint16_t fondo = encendido ? TFT_WHITE : TFT_BLACK;
+  const uint16_t letras = encendido ? TFT_BLACK : TFT_WHITE;
+  const int y0 = (SOS_Y_BARRA - 112) / 2;
+  tft.startWrite();
+  tft.fillRect(0, 0, 320, SOS_Y_BARRA, fondo);
+  sosLetra('S', 40, y0, letras);
+  sosLetra('O', 128, y0, letras);
+  sosLetra('S', 216, y0, letras);
+  tft.endWrite();
+}
+
+// Barra de abajo: hora y fecha a la izquierda, hashrate a la derecha ( solo repinta lo que cambia )
+static void sosBarra()
+{
+  // ---- Barra de abajo: hora y fecha a la izquierda, hashrate a la derecha ----
+  uint32_t epoch = (uint32_t)timeClient.getEpochTime();
+  struct tm ti;
+  m8axGmtime(epoch, &ti);
+  char hora[9], fecha[11], hash[16];
+  snprintf(hora, sizeof(hora), "%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
+  snprintf(fecha, sizeof(fecha), "%02d/%02d/%04d", ti.tm_mday, ti.tm_mon + 1, ti.tm_year + 1900);
+  String hr = mineria.currentHashRate;
+  if (hr.length() == 0 || hr.length() > 12)
+    hr = "0";
+  snprintf(hash, sizeof(hash), "%s", hr.c_str());
+
+  const bool nuevaHora = strcmp(hora, sosHoraUlt) != 0;
+  const bool nuevaFecha = strcmp(fecha, sosFechaUlt) != 0;
+  const bool nuevoHash = strcmp(hash, sosHashUlt) != 0;
+  if (nuevaHora || nuevaFecha || nuevoHash)
+  {
+    tft.startWrite();
+    tft.setTextFont(1);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    if (nuevaHora)
+    {
+      strcpy(sosHoraUlt, hora);
+      tft.setTextSize(3);
+      tft.setTextDatum(TL_DATUM);
+      tft.setTextPadding(152);
+      tft.drawString(hora, 4, SOS_Y_BARRA + 3);
+    }
+    if (nuevaFecha)
+    {
+      strcpy(sosFechaUlt, fecha);
+      tft.setTextSize(2);
+      tft.setTextDatum(TL_DATUM);
+      tft.setTextPadding(152);
+      tft.drawString(fecha, 4, SOS_Y_BARRA + 30);
+    }
+    if (nuevoHash)
+    {
+      strcpy(sosHashUlt, hash);
+      tft.setTextSize(strlen(hash) > 8 ? 2 : 3); // si es larguísimo, más pequeño para que quepa
+      tft.setTextDatum(TR_DATUM);
+      tft.setTextPadding(152);
+      tft.drawString(hash, 316, SOS_Y_BARRA + 3);
+      tft.setTextSize(2);
+      tft.drawString("KH/s", 316, SOS_Y_BARRA + 30);
+    }
+    tft.setTextPadding(0);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextSize(1);
+    tft.endWrite();
+  }
+}
+
+void esp32_2432S028R_SosScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed); // una sola vez por llamada, con su mElapsed ( si no, salen KH/s falsos )
+#if M46_AUTO
+  if (autoPantallas) // en automático se salta ( solo se ve entrando a mano: táctil o selector de la web )
+  {
+    currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+    return;
+  }
+#endif
+
+  if (hasChangedScreen)
+  {
+    hasChangedScreen = false;
+    tft.fillScreen(TFT_BLACK);
+    sosT0 = millis(); // la vuelta empieza siempre por el primer punto
+    sosEstado = -1;
+    sosHoraUlt[0] = sosFechaUlt[0] = sosHashUlt[0] = 0;
+  }
+
+  // ---- S O S en Morse: en qué punto de la vuelta estamos ----
+  // Se vigila durante un ratito sin soltar el control ( con unidades de 80 ms no vale mirar solo una vez por
+  // fotograma ): así cada destello y cada pitido empiezan y acaban a su hora
+  unsigned long total = 0; // ms que dura una vuelta
+  for (int i = 0; i < SOS_NSEQ; i++)
+    total += abs(SOS_SEQ[i]);
+  const unsigned long ini = millis();
+  unsigned long ultBarra = 0, ultTactil = 0;
+  while (currentDisplayDriver->current_cyclic_screen == SOS_IDX && !hasChangedScreen && !giroPendiente)
+  {
+    unsigned long now = millis();
+    unsigned long t = (now - sosT0) % total; // ms actuales dentro de la vuelta
+
+    // Solo se devuelve el control en la pausa larga del final: así el corte no se ve
+    if (now - ini >= 1000UL && t >= total - SOS_FIN_MS && t < total - SOS_FIN_MS / 2)
+      break;
+
+    // ---- Táctil ( igual que en el Pong ) ----
+    if (now - ultTactil >= 40 && now - previousTouchMillis >= 500)
+    {
+      ultTactil = now;
+      int16_t tx, ty;
+      if (touch.getXY(tx, ty))
+      {
+        previousTouchMillis = now;
+        autoPantallas = false;
+        bloqueAvisoActivo = false;
+        if (tx > 109 && tx < 211 && ty > 185 && ty < 241)
+        {
+          cartelNoToques();
+          hasChangedScreen = true;
+        }
+        else if (tx > 235 && ty > 0 && ty < 16)
+          esp32_2432S028R_AlternateScreenState();
+        else
+        {
+          const int n = currentDisplayDriver->num_cyclic_screens;
+          currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + (tx > 160 ? 1 : n - 1)) % n;
+        }
+        break;
+      }
+    }
+
+    // ---- Cambio automático cada minuto ----
+    if (autoPantallas && now - lastAutoChange >= 60000UL)
+    {
+      currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+      lastAutoChange = now;
+      break;
+    }
+
+    bool encendido = false;
+    for (int i = 0; i < SOS_NSEQ; i++)
+    {
+      const int d = abs(SOS_SEQ[i]);
+      if (t < (unsigned long)d)
+      {
+        encendido = SOS_SEQ[i] > 0;
+        break;
+      }
+      t -= d;
+    }
+    if (sosEstado != (encendido ? 1 : 0))
+    {
+      sosEstado = encendido ? 1 : 0;
+      sosPintaMorse(encendido);
+      // Los 3 LEDs a la vez que la pantalla ( el pi pi de la hora en punto manda )
+      if (!m8axPitidoOn)
+      {
+        const uint8_t br = encendido ? (sndEsNoche() ? LED_BRILLO_NOCHE : LED_BRILLO_DIA) : 0;
+        ledSet(LED_PIN, 1, br);
+        ledSet(LED_PIN_G, 2, br);
+        ledSet(LED_PIN_B, 3, br);
+      }
+      // El altavoz habla en Morse a la vez que los destellos: pitido con el blanco, silencio con el negro
+      if (encendido)
+      {
+        if (m8axPantallaOn && !sndCur && !m8axPitidoOn) // no pisa la hora en punto ni los avisos de bloque / Telegram
+        {
+          sndNota(SOS_TONO_HZ, sndEsNoche() ? SND_VOL_NOCHE : SND_VOL_DIA);
+          sosSonando = true;
+        }
+      }
+      else if (sosSonando)
+      {
+        sosSonando = false;
+        if (!sndCur && !m8axPitidoOn) // si ha empezado otro aviso, no lo calla
+          sndNota(0, 0);
+      }
+    }
+
+    if (now - ultBarra >= 100UL)
+    {
+      ultBarra = now;
+      sosBarra();
+    }
+
+    m8axParpadeoTick(); // hora en punto, avisos y brillo siguen funcionando
+    webAtender();
+    delay(5); // deja CPU libre: 5 ms no se notan en el Morse
+  }
+
+  if (currentDisplayDriver->current_cyclic_screen != SOS_IDX)
+    ledsLibres(); // al salir, los 3 apagados y libres para la pantalla siguiente
+
+  if (sosSonando && currentDisplayDriver->current_cyclic_screen != SOS_IDX)
+  {
+    sosSonando = false;
+    sndNota(0, 0);
+  }
+}
+
+CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_BTCGraficaScreen, esp32_2432S028R_HalvingScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_PreciosScreen, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4, esp32_2432S028R_CineScreen, esp32_2432S028R_MensajeScreen, esp32_2432S028R_SosScreen};
+
+// Si se añade una pantalla y se olvida la lista de la web ( o se mueve Mensaje ), que no compile
+static_assert(sizeof(esp32_2432S028RCyclicScreens) / sizeof(esp32_2432S028RCyclicScreens[0]) == WEB_NPANT, "WEB_PANT[] y el array de pantallas tienen que tener las mismas pantallas");
+static_assert(M46_IDX == WEB_NPANT - 2, "Mensaje tiene que ser la penúltima: la última es S O S");
 
 DisplayDriver esp32_2432S028RDriver = {
     esp32_2432S028R_Init,

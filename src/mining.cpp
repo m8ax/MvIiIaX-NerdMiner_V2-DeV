@@ -4,7 +4,6 @@
 #include <esp_task_wdt.h>
 #include <nvs_flash.h>
 #include <nvs.h>
-// #include "ShaTests/nerdSHA256.h"
 #include "ShaTests/nerdSHA256plus.h"
 #include "stratum.h"
 #include "mining.h"
@@ -19,6 +18,7 @@
 #include <map>
 #include "mbedtls/sha256.h"
 #include "i2c_master.h"
+#include "consola.h"
 
 // 10 Jobs per second
 #define NONCE_PER_JOB_SW 4096
@@ -172,7 +172,7 @@ bool checkPoolInactivity(unsigned int keepAliveTime, unsigned long inactivityTim
     // if (client.print("{}\n") == 0) {
     tx_suggest_difficulty(client, DEFAULT_DIFFICULTY);
     /*if(tx_suggest_difficulty(client, DEFAULT_DIFFICULTY)){
-      Serial.println("  Sending keepAlive to pool -> Detected client disconnected");
+      Serial.println("  M8AX - Enviando Mantener Conexión Activa A La Pool -> Detectado Cliente Desconectado");
       return true;
     }*/
   }
@@ -341,7 +341,7 @@ void runStratumWorker(void *name)
   Serial.printf("M8AX - [TRABAJADOR] Iniciado. Corriendo %s En Núcleo %d\n", (char *)name, xPortGetCoreID());
 
 #ifdef DEBUG_MEMORY
-  Serial.printf("### [Total Heap / Free heap / Min free heap]: %d / %d / %d \n", ESP.getHeapSize(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
+  Serial.printf("### [Memoria Total / Memoria Libre / Memoria Libre Mínima]: %d / %d / %d \n", ESP.getHeapSize(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
 #endif
 
   std::map<uint32_t, std::shared_ptr<Submition>> s_submition_map;
@@ -581,7 +581,7 @@ void runStratumWorker(void *name)
               {
                 rechazado = true;
                 sharesRejected++;
-                Serial.printf("M8AX - Rechazo De Envío %lu ( result=false ) - Rechazados Totales: %u\n", id, (unsigned)sharesRejected);
+                Serial.printf("M8AX - Rechazo De Envío %lu ( Resultado = Falso ) - Rechazados Totales: %u\n", id, (unsigned)sharesRejected);
               }
             }
             if (!rechazado && itt->second->diff > best_diff)
@@ -1581,7 +1581,7 @@ static void pl_select_loop()
   const unsigned chip_rev = efuse_hal_get_major_chip_version();
   if (chip_rev < 3)
   {
-    Serial.printf("M8AX - [MINERO] Chip revisión %u: los bucles HW segmentados necesitan revisión 3\n", chip_rev);
+    Serial.printf("M8AX - [MINERO] Chip Revisión %u: Los Bucles HW Segmentados Necesitan Revisión 3\n", chip_rev);
     n = PL_LOOP_PLAIN;
   }
   // La mejor de tres: un candidato perdido ( una palabra del digest mal leída ) no
@@ -1600,6 +1600,39 @@ static void pl_select_loop()
   g_hwShaMutex.unlock();
   Serial.printf("M8AX - [MINERO] Bucle HW SHA: %s\n", s_pl_loops[n].name);
 }
+
+// ---------------------------------------------------------------------------
+// M8AX - OPCIONAL ( solo si se compila con -D TLS_SHA_CLAIM=1 ; sin el flag no cambia nada )
+// Evita que mbedTLS ( HTTPS: Telegram, precio, noticias... ) use el hardware SHA mientras
+// mina el ensamblador. El bucle ASM escribe directo en SHA_TEXT, que comparten TODOS los
+// motores SHA, pero solo bloquea el de SHA-256. Aquí se reservan también SHA-1 y SHA-384/512
+// de forma permanente: mbedTLS los pide con try-lock y, al encontrarlos ocupados, calcula
+// esos hashes por software ( no espera, el minero no se para ).
+// Si algún motor está ocupado ahora ( un TLS en curso ), se reintenta en el siguiente trabajo.
+// ---------------------------------------------------------------------------
+#ifdef TLS_SHA_CLAIM
+static bool s_tlsClaim1 = false, s_tlsClaim384 = false, s_tlsClaim512 = false;
+static bool s_tlsClaimLogged = false;
+static inline void pl_claim_tls_sha_engines()
+{
+  if (s_tlsClaim1 && s_tlsClaim384 && s_tlsClaim512)
+    return;
+  if (!s_tlsClaim1)
+    s_tlsClaim1 = esp_sha_try_lock_engine(SHA1);
+  if (!s_tlsClaim384)
+    s_tlsClaim384 = esp_sha_try_lock_engine(SHA2_384);
+  if (!s_tlsClaim512)
+    s_tlsClaim512 = esp_sha_try_lock_engine(SHA2_512); // puede compartir motor con SHA-384
+  if (!s_tlsClaimLogged)
+  {
+    s_tlsClaimLogged = true;
+    Serial.printf("M8AX - [MINERO] Motores SHA Reservados Para TLS Por Software ( SHA1 %s | SHA384 %s | SHA512 %s )\n",
+                  s_tlsClaim1 ? "Sí" : "No", s_tlsClaim384 ? "Sí" : "No", s_tlsClaim512 ? "Sí" : "No ( O Comparte Motor )");
+  }
+}
+#else
+static inline void pl_claim_tls_sha_engines() {}
+#endif
 
 // Cada candidato se recalcula en software antes de usarlo, así que la proporción
 // de candidatos que el software NO confirma estima cuántos hashes calcula mal el
@@ -1658,6 +1691,7 @@ void minerWorkerHw(void *task_id)
   uint32_t pipelined_bake_cache[16];
 
   pl_select_loop();
+  pl_claim_tls_sha_engines();
 #endif
 
   while (1)
@@ -1694,6 +1728,9 @@ void minerWorkerHw(void *task_id)
       uint8_t job_in_work = job->id & 0xFF;
       memcpy(sha_buffer, job->sha_buffer, 80);
 
+#ifdef PIPELINED_ASM_MINING
+      pl_claim_tls_sha_engines(); // no hace nada salvo con -D TLS_SHA_CLAIM=1
+#endif
       g_hwShaMutex.lock();
       esp_sha_lock_engine(SHA2_256);
 #ifdef PIPELINED_ASM_MINING
@@ -1870,6 +1907,7 @@ void restoreStat()
   if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND)
   {
     Serial.printf("[MONITOR-MVIIIAX] La Partición NVS Está Llena O Tiene Una Versión Inválida, Borrando...\n");
+    nvs_flash_erase();
     nvs_flash_init();
   }
 
@@ -1878,7 +1916,7 @@ void restoreStat()
   size_t required_size = sizeof(double);
   nvs_get_blob(stat_handle, "best_diff", &best_diff, &required_size);
   nvs_get_u32(stat_handle, "Mhashes", &Mhashes);
-  uint32_t nv_shares, nv_valids;
+  uint32_t nv_shares = 0, nv_valids = 0;
   nvs_get_u32(stat_handle, "shares", &nv_shares);
   nvs_get_u32(stat_handle, "valids", &nv_valids);
   shares = nv_shares;
@@ -1895,7 +1933,7 @@ void restoreStat()
   crc = crc32_add(crc, &upTime, sizeof(upTime));
   crc = crc32_finish(crc);
 
-  uint32_t nv_crc;
+  uint32_t nv_crc = 0;
   nvs_get_u32(stat_handle, "crc32", &nv_crc);
   if (nv_crc != crc)
   {
@@ -1931,6 +1969,7 @@ void saveStat()
   crc = crc32_add(crc, &upTime, sizeof(upTime));
   crc = crc32_finish(crc);
   nvs_set_u32(stat_handle, "crc32", crc);
+  nvs_commit(stat_handle);
 }
 
 void resetStat()
@@ -1989,8 +2028,8 @@ void runMonitor(void *name)
       }
 
 #ifdef DEBUG_MEMORY
-      Serial.printf("### [Total Heap / Free Heap / Min Free Heap]: %d / %d / %d \n", ESP.getHeapSize(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
-      Serial.printf("### Max Stack Usage: %d\n", uxTaskGetStackHighWaterMark(NULL));
+      Serial.printf("### [Memoria Total / Memoria Libre / Memoria Libre Mínima]: %d / %d / %d \n", ESP.getHeapSize(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
+      Serial.printf("### Uso Máximo De Pila: %d\n", uxTaskGetStackHighWaterMark(NULL));
 #endif
 
       seconds_elapsed++;
