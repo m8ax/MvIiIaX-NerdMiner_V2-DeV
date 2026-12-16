@@ -1,4 +1,4 @@
 git status
 git add .
-git commit -m "Protect asm SHA loop from TLS (reserve SHA-1/384/512 engines, lock SHA-256 per chunk, software fallback for mbedTLS), add Bitcoin miner mini-movie screen, SOS help screen (display + speaker if connected call for help in Morse), web server fixes, web console, live hashrate on web page, last 4 MAC digits to identify the miner, and minor fixes"
+git commit -m "Updated Windows PC Download Link In WebFlash To Final Version And Removed Old Workflows"
 git push
