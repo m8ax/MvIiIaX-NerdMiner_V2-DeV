@@ -1,4 +1,4 @@
 git status
 git add .
-git commit -m "Updated Windows PC Download Link In WebFlash To Final Version And Removed Old Workflows"
+git commit -m "M8AX - Added To Webflash: Windows PC Miner With 50 Screens + 1 Extra PC-Exclusive Screen"
 git push
