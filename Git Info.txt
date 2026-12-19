@@ -1,4 +1,4 @@
 git status
 git add .
-git commit -m "M8AX - Added To Webflash: Windows PC Miner With 50 Screens + 1 Extra PC-Exclusive Screen"
+git commit -m "M8AX - Added To Webflash: Raspberry Pi Miner With 50 Screens + 1 Extra Pi-Exclusive Screen"
 git push
