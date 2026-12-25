@@ -97,6 +97,7 @@ volatile uint32_t valids; // increased if blockhash <= target
 // Cuenta tanto las respuestas con "error" como las de "result": false sin error.
 // No cambia "shares": lo que muestran tus pantallas sigue exactamente igual.
 volatile uint32_t sharesRejected = 0;
+volatile uint32_t sharesEnviados = 0; // Todos los que envio, no solo los de 32 bits que me acepta
 
 // Track best diff
 double best_diff = 0.0;
@@ -194,8 +195,37 @@ bool checkPoolInactivity(unsigned int keepAliveTime, unsigned long inactivityTim
   return false;
 }
 
+// Identidad del trabajo para enviar el share con su job aunque la pool
+// cambie antes. Una sola copia por notify, compartida: con String en cada
+// peticion y cada resultado de progreso reservaba y liberaba memoria
+// decenas de veces por segundo y el heap libre bajaba unos 15K.
+struct JobIdentity
+{
+  char job_id[129]; // hasta 128 que acepta la validacion, mas el cero final
+  char ntime[16];
+  char extranonce2[72];
+  uint32_t nbits; // objetivo de SU trabajo, no del que haya al procesar el share
+};
+
+// Objetivo de red desde el nbits de un trabajo, igual que en utils.cpp.
+// Se usa al comprobar si un share es bloque valido: el share puede venir
+// de un trabajo anterior y mMiner ya ser el trabajo nuevo.
+static void objetivoDesdeNbits(uint32_t nbits, uint8_t objetivo[32])
+{
+  memset(objetivo, 0, 32);
+  int exponente = (int)(nbits >> 24);
+  uint32_t mantisa = nbits & 0x007fffff;
+  for (int k = 0; k < 3; k++)
+  {
+    int pos = 32 - exponente + k;
+    if (pos >= 0 && pos < 32)
+      objetivo[pos] = (uint8_t)((mantisa >> (16 - 8 * k)) & 0xFF);
+  }
+}
+
 struct JobRequest
 {
+  std::shared_ptr<JobIdentity> identity;
   uint32_t id;
   uint32_t nonce_start;
   uint32_t nonce_count;
@@ -207,6 +237,8 @@ struct JobRequest
 
 struct JobResult
 {
+  std::shared_ptr<JobIdentity> identity; // solo en shares, el progreso no lo lleva
+  double pool_difficulty = 0;
   uint32_t id;
   uint32_t nonce;
   uint32_t nonce_count;
@@ -224,6 +256,7 @@ std::list<std::shared_ptr<JobRequest>> s_job_request_list_sw;
 std::list<std::shared_ptr<JobRequest>> s_job_request_list_hw;
 #endif
 std::list<std::shared_ptr<JobResult>> s_job_result_list;
+static std::shared_ptr<JobIdentity> s_current_identity; // el del trabajo en curso
 static volatile uint8_t s_working_current_job_id = 0xFF;
 
 // En este firmware las excepciones de C++ NO funcionan ( un new que falla acaba en abort y reinicio ).
@@ -231,7 +264,14 @@ static volatile uint8_t s_working_current_job_id = 0xFF;
 #define MINERO_RAM_MIN 4096
 static bool minerRamOk()
 {
+  // Lo miro una vez por segundo: pasear el heap a cada trozo me roba minado.
+  static uint32_t ultimaVez = 0;
+  static bool ultimoOk = true;
+  if (millis() - ultimaVez < 1000)
+    return ultimoOk;
+  ultimaVez = millis();
   const uint32_t mb = ESP.getMaxAllocHeap();
+  ultimoOk = mb >= MINERO_RAM_MIN;
   if (mb >= MINERO_RAM_MIN)
     return true;
   static uint32_t ultimoAviso = 0;
@@ -283,6 +323,7 @@ static bool JobPush(std::list<std::shared_ptr<JobRequest>> &job_list, uint32_t i
   if (!minerRamOk())
     return false;
   std::shared_ptr<JobRequest> job = std::make_shared<JobRequest>();
+  job->identity = s_current_identity;
   job->id = id;
   job->nonce_start = nonce_start;
   job->nonce_count = nonce_count;
@@ -368,6 +409,12 @@ void runStratumWorker(void *name)
   uint32_t job_pool = 0xFFFFFFFF;
   uint32_t last_job_time = millis();
 
+  // Autorizacion de wallet/clave pendiente de respuesta de la pool.
+  // auth_id_pendiente = 0: nada que comprobar. auth_desde = 0 con id
+  // distinto de 0: ya paso el tiempo de espera y sigo minando como antes,
+  // pero aun acepto un rechazo tardio si la pool contesta despues.
+  unsigned long auth_id_pendiente = 0;
+  uint32_t auth_desde = 0;
   // Midstates del trabajo actual. Se rellenan con cada mining.notify y se vuelven
   // a leer en cada pasada para rellenar las colas de los mineros, así que tienen
   // que sobrevivir a una pasada del bucle ( declarados dentro del bucle, cada
@@ -390,6 +437,13 @@ void runStratumWorker(void *name)
         // WiFi is disconnected, so reconnect now
         mMonitor.NerdStatus = NM_Connecting;
         MiningJobStop(job_pool, s_submition_map);
+        // Cierro el socket y marco no suscrito: si el corte fue breve el
+        // socket puede quedar medio abierto y al volver el WiFi hay que
+        // suscribirse de cero, no esperar un notify que no llega.
+        client.stop();
+        isMinerSuscribed = false;
+        auth_id_pendiente = 0;
+        auth_desde = 0;
         WiFi.reconnect();
         vTaskDelay(5000 / portTICK_PERIOD_MS);
         continue;
@@ -414,14 +468,26 @@ void runStratumWorker(void *name)
         {
           client.stop();
           MiningJobStop(job_pool, s_submition_map);
+          // Espera antes de reintentar: sin ella, una pool que rechaza
+          // la suscripcion recibe un intento cada menos de 2 segundos
+          // y puede banear por martilleo.
+          vTaskDelay(5000 / portTICK_PERIOD_MS);
           continue;
         }
 
         strcpy(mWorker.wName, Settings.BtcWallet);
         strcpy(mWorker.wPass, Settings.PoolPassword);
         // STEP 2: Pool authorize work (Block Info)
-        tx_mining_auth(client, mWorker.wName, mWorker.wPass); // Don't verifies authoritzation, TODO
-        // tx_mining_auth2(client, mWorker.wName, mWorker.wPass); //Don't verifies authoritzation, TODO
+        // La respuesta se comprueba en el bucle de lectura de abajo,
+        // identificandola por auth_id_pendiente.
+        if (!tx_mining_auth(client, mWorker.wName, mWorker.wPass, auth_id_pendiente))
+        {
+          auth_id_pendiente = 0;
+          client.stop();
+          MiningJobStop(job_pool, s_submition_map);
+          continue;
+        }
+        auth_desde = millis();
 
         // STEP 3: Suggest pool difficulty
         tx_suggest_difficulty(client, currentPoolDifficulty);
@@ -432,11 +498,21 @@ void runStratumWorker(void *name)
         last_job_time = time_now;
       }
 
-      // Check if pool is down for almost 5minutes and then restart connection with pool (1min=600000ms)
+      // Si la pool no contesta a la autorizacion en 10 s, sigo como antes
+      // de este arreglo ( hay pools que no contestan ): dejo de retener
+      // shares, pero conservo el id por si llega un rechazo tardio.
+      if (auth_id_pendiente != 0 && auth_desde != 0 &&
+          (uint32_t)(millis() - auth_desde) >= 10 * 1000)
+      {
+        Serial.println("  M8AX - La Pool No Ha Contestado A La Autorización En 10 Segundos, Sigo Minando Como Antes...");
+        auth_desde = 0;
+      }
+
+      // Si el hashrate lleva a cero mas de POOLINACTIVITY_TIME_ms (1 minuto), reiniciar la conexion con la pool
       if (checkPoolInactivity(KEEPALIVE_TIME_ms, POOLINACTIVITY_TIME_ms))
       {
         // Restart connection
-        Serial.println("  M8AX - Detectados Más De 2 Minutos Sin Datos Del Servidor Stratum. Cerrando El Socket Y Reabriendo...");
+        Serial.println("  M8AX - Detectado Más De 1 Minuto Sin Hashear. Cerrando El Socket Y Reabriendo...");
         client.stop();
         isMinerSuscribed = false;
         MiningJobStop(job_pool, s_submition_map);
@@ -454,40 +530,69 @@ void runStratumWorker(void *name)
         }
       }
 
-      // Read pending messages from pool
-      while (client.connected() && client.available())
+      // Read pending messages from pool. Tope de 16 lineas por pasada:
+      // una pool que inunde de mensajes no debe dejar al stratum sin
+      // drenar shares ni rellenar colas; lo que quede se lee en la
+      // siguiente vuelta del bucle principal.
+      for (int leidas = 0, desdeLectura = (int)millis(); leidas < 16 && (uint32_t)(millis() - desdeLectura) < 2000 && client.connected() && client.available(); leidas++)
       {
-        String line = client.readStringUntil('\n');
+        String line;
+        if (!readPoolLine(client, line))
+          continue; // Linea demasiado larga: descartada entera
         // Serial.println("  Received message from pool");
         stratum_method result = parse_mining_method(line);
+
+        // Respuesta a mining.authorize: se identifica por su id, asi un
+        // notify o un set_difficulty que lleguen antes se procesan igual
+        // que siempre en el switch de abajo.
+        if (auth_id_pendiente != 0 && result != MINING_NOTIFY && result != MINING_SET_DIFFICULTY)
+        {
+          int8_t auth = parse_mining_auth_result(line, auth_id_pendiente);
+          if (auth != 2)
+          {
+            auth_id_pendiente = 0;
+            auth_desde = 0;
+            if (auth == 1)
+            {
+              Serial.println("  M8AX - La Pool Ha Aceptado La Wallet Y La Clave.");
+              continue;
+            }
+            if (auth == 0)
+            {
+              // Formato no estandar: no rompo una pool que funcionaba.
+              Serial.println("  M8AX - Respuesta De Autorización No Estándar, Sigo Minando Como Antes...");
+              continue;
+            }
+            // auth == -1: rechazo explicito de wallet/clave.
+            Serial.println("  M8AX - La Pool Ha Rechazado La Wallet O La Clave. Revisa La Wallet Y La Contraseña Del Pool En La Configuración.");
+            Serial.println("  M8AX - Desconectando Y Esperando 30 Segundos Antes De Reintentar...");
+            client.stop();
+            isMinerSuscribed = false;
+            MiningJobStop(job_pool, s_submition_map);
+            vTaskDelay(30000 / portTICK_PERIOD_MS);
+            break;
+          }
+        }
+
         switch (result)
         {
         case MINING_NOTIFY:
-          if (parse_mining_notify(line, mJob))
+        {
+          mining_job newJob;
+          if (parse_mining_notify(line, newJob))
           {
-            HW_SHA_REQUEST(); // S3: los hashes de abajo necesitan el motor SHA que tiene el minero HW
-            {
-              std::lock_guard<std::mutex> lock(s_job_mutex);
-              s_job_request_list_sw.clear();
-#ifdef HARDWARE_SHA265
-              s_job_request_list_hw.clear();
-#endif
-            }
-            // Increse templates readed
-            templates++;
-            job_pool++;
-            s_working_current_job_id = job_pool & 0xFF; // Terminate current job in thread
-#if defined(PIPELINED_ASM_MINING) && defined(CONFIG_IDF_TARGET_ESP32)
-            s_pl_ctx.run = 0; // ...y para el bucle HW a mitad de trozo ahora mismo
-#endif
+            // Preparo el trabajo nuevo mientras el viejo sigue minando:
+            // parar para calcular coinbase/merkle/midstate era tiempo
+            // perdido en cada notify. Paro solo al intercambiar.
+            miner_data newMiner = calculateMiningData(mWorker, newJob);
 
-            last_job_time = millis();
-            mLastTXtoPool = last_job_time;
+            // merkle_branch apunta al documento JSON global, que se
+            // reutiliza al parsear el siguiente mensaje de la pool:
+            // a partir de aqui ya no vale, se vacia para que un uso
+            // futuro falle en vacio y no lea basura en silencio.
+            newJob.merkle_branch = JsonArray();
 
-            moveHashesToMega();
-
-            // Prepare data for new jobs
-            mMiner = calculateMiningData(mWorker, mJob);
+            mMiner = newMiner; // los mineros trabajan con copias en su JobRequest
 
             memset(mMiner.bytearray_blockheader + 80, 0, 128 - 80);
             mMiner.bytearray_blockheader[80] = 0x80;
@@ -496,17 +601,6 @@ void runStratumWorker(void *name)
 
             nerd_mids(diget_mid, mMiner.bytearray_blockheader);
             nerd_sha256_bake(diget_mid, mMiner.bytearray_blockheader + 64, bake);
-
-#ifdef HARDWARE_SHA265
-#if defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
-            g_hwShaMutex.lock();
-            esp_sha_acquire_hardware();
-            sha_hal_hash_block(SHA2_256, mMiner.bytearray_blockheader, 64 / 4, true);
-            sha_hal_read_digest(SHA2_256, hw_midstate);
-            esp_sha_release_hardware();
-            g_hwShaMutex.unlock();
-#endif
-#endif
 
 #if defined(CONFIG_IDF_TARGET_ESP32)
             for (int i = 0; i < 32; ++i)
@@ -524,8 +618,45 @@ void runStratumWorker(void *name)
               nonce_pool = 0xDA54E700; // nonce 0x00000000 is not possible, start from some random nonce
 #endif
 
+            HW_SHA_REQUEST(); // S3: el midstate HW de abajo necesita el motor SHA
+#ifdef HARDWARE_SHA265
+#if defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
+            g_hwShaMutex.lock();
+            esp_sha_acquire_hardware();
+            sha_hal_hash_block(SHA2_256, mMiner.bytearray_blockheader, 64 / 4, true);
+            sha_hal_read_digest(SHA2_256, hw_midstate);
+            esp_sha_release_hardware();
+            g_hwShaMutex.unlock();
+#endif
+#endif
+            // Intercambio: ahora si paro el trabajo viejo y encolo el nuevo
+            {
+              std::shared_ptr<JobIdentity> ident = std::make_shared<JobIdentity>();
+              strncpy(ident->job_id, newJob.job_id.c_str(), sizeof(ident->job_id) - 1);
+              ident->job_id[sizeof(ident->job_id) - 1] = 0;
+              strncpy(ident->ntime, newJob.ntime.c_str(), sizeof(ident->ntime) - 1);
+              ident->ntime[sizeof(ident->ntime) - 1] = 0;
+              strncpy(ident->extranonce2, mWorker.extranonce2.c_str(), sizeof(ident->extranonce2) - 1);
+              ident->extranonce2[sizeof(ident->extranonce2) - 1] = 0;
+              ident->nbits = (uint32_t)strtoul(newJob.nbits.c_str(), NULL, 16);
+              s_current_identity = ident;
+            }
+            mJob = newJob;
+            templates++;
+            job_pool++;
+            s_working_current_job_id = job_pool & 0xFF;
+#if defined(PIPELINED_ASM_MINING) && defined(CONFIG_IDF_TARGET_ESP32)
+            s_pl_ctx.run = 0; // ...y para el bucle HW a mitad de trozo ahora mismo
+#endif
+            last_job_time = millis();
+            mLastTXtoPool = last_job_time;
+            moveHashesToMega();
             {
               std::lock_guard<std::mutex> lock(s_job_mutex);
+              s_job_request_list_sw.clear();
+#ifdef HARDWARE_SHA265
+              s_job_request_list_hw.clear();
+#endif
               for (int i = 0; i < 4; ++i)
               {
 #if 1
@@ -551,8 +682,6 @@ void runStratumWorker(void *name)
               }
             }
 #ifdef I2C_SLAVE
-            // Nonce for nonce_pool starts from 0x10000000
-            // For i2c slave we give nonces from 0x20000000, that is 0x10000000 nonces per slave
             i2c_feed_slaves(i2c_slave_vector, job_pool & 0xFF, 0x20, currentPoolDifficulty, mMiner.bytearray_blockheader);
 #endif
           }
@@ -563,7 +692,8 @@ void runStratumWorker(void *name)
             isMinerSuscribed = false;
             MiningJobStop(job_pool, s_submition_map);
           }
-          break;
+        }
+        break;
         case MINING_SET_DIFFICULTY:
           parse_mining_set_difficulty(line, currentPoolDifficulty);
           break;
@@ -647,6 +777,8 @@ void runStratumWorker(void *name)
           ((uint32_t *)(mMiner.bytearray_blockheader + 64 + 12))[0] = nonce_vector[n];
           if (nerd_sha256d_baked(diget_mid, mMiner.bytearray_blockheader + 64, bake, result->hash))
           {
+            result->identity = s_current_identity;
+            result->pool_difficulty = currentPoolDifficulty;
             result->id = job_pool;
             result->nonce = nonce_vector[n];
             result->nonce_count = 0;
@@ -719,12 +851,25 @@ void runStratumWorker(void *name)
         hashes += res->nonce_count;
         if (hashes >= 1000000000U) // a 1 MH/s el contador de 32 bits daría la vuelta en ~70 min sin trabajos nuevos
           moveHashesToMega();
-        if (res->difficulty > currentPoolDifficulty && job_pool == res->id && res->nonce != 0xFFFFFFFF)
+        if (res->identity && res->difficulty > res->pool_difficulty && res->nonce != 0xFFFFFFFF)
         {
           if (!client.connected())
             break;
+          // Sin autorizacion confirmada la pool rechazaria el share:
+          // lo descarto ( en una pool normal la respuesta llega mucho
+          // antes que el primer share ). Pasado el tiempo de espera
+          // auth_desde vale 0 y se envia como antes.
+          if (auth_id_pendiente != 0 && auth_desde != 0)
+            continue;
           unsigned long sumbit_id = 0;
-          tx_mining_submit(client, mWorker, mJob, res->nonce, sumbit_id);
+          // El share va con su trabajo, aunque la pool ya haya cambiado
+          mining_job shareJob = mJob;
+          shareJob.job_id = res->identity->job_id;
+          shareJob.ntime = res->identity->ntime;
+          mining_subscribe shareWorker = mWorker;
+          shareWorker.extranonce2 = res->identity->extranonce2;
+          tx_mining_submit(client, shareWorker, shareJob, res->nonce, sumbit_id);
+          sharesEnviados++;
           Serial.print("   - Acción De Dificultad Actual : ");
           Serial.println(res->difficulty, 12);
           Serial.print("   - Dificultad Actual De La Pool: ");
@@ -741,7 +886,10 @@ void runStratumWorker(void *name)
           submition->is32bit = (res->hash[29] == 0 && res->hash[28] == 0);
           if (submition->is32bit)
           {
-            submition->isValid = checkValid(res->hash, mMiner.bytearray_target);
+            // Contra el objetivo de su trabajo, no el del trabajo actual
+            uint8_t objetivo[32];
+            objetivoDesdeNbits(res->identity->nbits, objetivo);
+            submition->isValid = checkValid(res->hash, objetivo);
           }
           else
             submition->isValid = false;
@@ -798,6 +946,9 @@ void minerWorkerSw(void *task_id)
         continue;
       }
       result = std::make_shared<JobResult>();
+      // Identidad de su trabajo: sin ella el stratum descarta el share
+      result->identity = job->identity;
+      result->pool_difficulty = job->difficulty;
       result->difficulty = job->difficulty;
       result->nonce = 0xFFFFFFFF;
       result->id = job->id;
@@ -1149,6 +1300,9 @@ void minerWorkerHw(void *task_id)
         continue;
       }
       result = std::make_shared<JobResult>();
+      // Identidad de su trabajo: sin ella el stratum descarta el share
+      result->identity = job->identity;
+      result->pool_difficulty = job->difficulty;
       result->id = job->id;
       result->nonce = 0xFFFFFFFF;
       result->nonce_count = job->nonce_count;
@@ -1196,6 +1350,8 @@ void minerWorkerHw(void *task_id)
               // Un share: se entrega ya, no al acabar el trozo ( un cambio de
               // trabajo entremedias lo invalidaría ).
               std::shared_ptr<JobResult> share = std::make_shared<JobResult>();
+              share->identity = job->identity;
+              share->pool_difficulty = job->difficulty;
               share->id = job->id;
               share->nonce = cand;
               share->nonce_count = 0;
@@ -1657,7 +1813,7 @@ static void pl_health(bool confirmed)
 
 // Trozo de nonces tras el cual el bucle segmentado entrega su progreso al stratum
 // ( para que el hashrate mostrado no salte a golpes de 256K ).
-#define PL_PROGRESS_SLICE 32768
+#define PL_PROGRESS_SLICE 65536
 #endif // PIPELINED_ASM_MINING
 
 void minerWorkerHw(void *task_id)
@@ -1721,6 +1877,9 @@ void minerWorkerHw(void *task_id)
         continue;
       }
       result = std::make_shared<JobResult>();
+      // Identidad de su trabajo: sin ella el stratum descarta el share
+      result->identity = job->identity;
+      result->pool_difficulty = job->difficulty;
       result->id = job->id;
       result->nonce = 0xFFFFFFFF;
       result->nonce_count = job->nonce_count;
@@ -1800,6 +1959,8 @@ void minerWorkerHw(void *task_id)
               // debe esperar ~0.3 s a que acabe ( un cambio de trabajo en ese
               // tiempo lo invalidaría ).
               std::shared_ptr<JobResult> share = std::make_shared<JobResult>();
+              share->identity = job->identity;
+              share->pool_difficulty = job->difficulty;
               share->id = job->id;
               share->nonce = cand_native_pl;
               share->nonce_count = 0;
@@ -1921,6 +2082,9 @@ void restoreStat()
   nvs_get_u32(stat_handle, "valids", &nv_valids);
   shares = nv_shares;
   valids = nv_valids;
+  uint32_t nv_enviados = 0;
+  esp_err_t ret_enviados = nvs_get_u32(stat_handle, "sharesTot", &nv_enviados);
+  sharesEnviados = nv_enviados;
   nvs_get_u32(stat_handle, "templates", &templates);
   nvs_get_u64(stat_handle, "upTime", &upTime);
 
@@ -1943,7 +2107,10 @@ void restoreStat()
     valids = 0;
     templates = 0;
     upTime = 0;
+    sharesEnviados = 0;
   }
+  else if (ret_enviados != ESP_OK)
+    sharesEnviados = shares; // Primera vez con mi contador nuevo: arranco desde los de 32 bits
 }
 
 void saveStat()
@@ -1951,22 +2118,31 @@ void saveStat()
   if (!Settings.saveStats)
     return;
   Serial.printf("[MONITOR-M8AX] Grabando Estadísticas\n");
-  nvs_set_blob(stat_handle, "best_diff", &best_diff, sizeof(best_diff));
-  nvs_set_u32(stat_handle, "Mhashes", Mhashes);
-  nvs_set_u32(stat_handle, "shares", shares);
-  nvs_set_u32(stat_handle, "valids", valids);
-  nvs_set_u32(stat_handle, "templates", templates);
-  nvs_set_u64(stat_handle, "upTime", upTime);
+  // Copia unica de los valores: el minado sigue corriendo y si un valor
+  // cambia entre escribirlo y calcular el CRC, al reiniciar el CRC no
+  // coincide y se borran todas las estadisticas, incluido valids.
+  double nv_best_diff = best_diff;
+  uint32_t nv_Mhashes = Mhashes;
+  uint32_t nv_shares = shares;
+  uint32_t nv_sharesTot = sharesEnviados;
+  uint32_t nv_valids = valids;
+  uint32_t nv_templates = templates;
+  uint64_t nv_upTime = upTime;
+  nvs_set_blob(stat_handle, "best_diff", &nv_best_diff, sizeof(nv_best_diff));
+  nvs_set_u32(stat_handle, "Mhashes", nv_Mhashes);
+  nvs_set_u32(stat_handle, "shares", nv_shares);
+  nvs_set_u32(stat_handle, "sharesTot", nv_sharesTot);
+  nvs_set_u32(stat_handle, "valids", nv_valids);
+  nvs_set_u32(stat_handle, "templates", nv_templates);
+  nvs_set_u64(stat_handle, "upTime", nv_upTime);
 
   uint32_t crc = crc32_reset();
-  crc = crc32_add(crc, &best_diff, sizeof(best_diff));
-  crc = crc32_add(crc, &Mhashes, sizeof(Mhashes));
-  uint32_t nv_shares = shares;
-  uint32_t nv_valids = valids;
+  crc = crc32_add(crc, &nv_best_diff, sizeof(nv_best_diff));
+  crc = crc32_add(crc, &nv_Mhashes, sizeof(nv_Mhashes));
   crc = crc32_add(crc, &nv_shares, sizeof(nv_shares));
   crc = crc32_add(crc, &nv_valids, sizeof(nv_valids));
-  crc = crc32_add(crc, &templates, sizeof(templates));
-  crc = crc32_add(crc, &upTime, sizeof(upTime));
+  crc = crc32_add(crc, &nv_templates, sizeof(nv_templates));
+  crc = crc32_add(crc, &nv_upTime, sizeof(nv_upTime));
   crc = crc32_finish(crc);
   nvs_set_u32(stat_handle, "crc32", crc);
   nvs_commit(stat_handle);
@@ -1975,7 +2151,7 @@ void saveStat()
 void resetStat()
 {
   Serial.printf("[MONITOR-M8AX] Reseteando Estadísticas De NVS\n");
-  templates = hashes = Mhashes = totalKHashes = elapsedKHs = upTime = shares = valids = 0;
+  templates = hashes = Mhashes = totalKHashes = elapsedKHs = upTime = shares = valids = sharesEnviados = 0;
   best_diff = 0.0;
   saveStat();
 }

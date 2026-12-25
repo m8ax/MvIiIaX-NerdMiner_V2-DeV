@@ -88,7 +88,7 @@ void m5stackDisplay_NoScreen(unsigned long mElapsed)
   M5.Lcd.setTextColor(YELLOW);
   M5.Lcd.println(data.templates);
   M5.Lcd.setTextColor(WHITE);
-  M5.Lcd.print("Best dificulty: ");
+  M5.Lcd.print("Best diff.    : ");
   M5.Lcd.setTextColor(YELLOW);
   M5.Lcd.println(data.bestDiff);
   M5.Lcd.setTextColor(WHITE);

@@ -184,7 +184,7 @@ void init_WifiManager()
     WiFiManagerParameter pool_text_box("Poolurl", "URL Del Pool", Settings.PoolAddress.c_str(), 80);
     // Need to convert numerical input to string to display the default value.
     char convertedValue[6];
-    sprintf(convertedValue, "%d", Settings.PoolPort);
+    snprintf(convertedValue, sizeof(convertedValue), "%d", Settings.PoolPort);
     // Text box (Number) - 7 characters maximum
     WiFiManagerParameter port_text_box_num("Poolport", "Puerto Del Pool", convertedValue, 7);
 
@@ -200,7 +200,7 @@ void init_WifiManager()
 
     // Text box (Number) - 2 characters maximum
     char charZone[6];
-    sprintf(charZone, "%d", Settings.Timezone);
+    snprintf(charZone, sizeof(charZone), "%d", Settings.Timezone);
     WiFiManagerParameter time_text_box_num("TimeZone", "Zona Horaria Desde UTC (-12/+12)", charZone, 3);
 
     WiFiManagerParameter features_html("<hr><br><label style=\"font-weight: bold;margin-bottom: 25px;display: inline-block;\">M8AX - Nuevas Funcionalidades - M8AX</label>");
@@ -244,7 +244,7 @@ void init_WifiManager()
 #endif
 #if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
     char brightnessConvValue[6];
-    sprintf(brightnessConvValue, "%d", Settings.Brightness);
+    snprintf(brightnessConvValue, sizeof(brightnessConvValue), "%d", Settings.Brightness);
     // Text box (Number) - 3 characters maximum
     WiFiManagerParameter brightness_text_box_num("Brightness", "Brillo De Fondo De La Pantalla, ( 0 A 255 )", brightnessConvValue, 3);
     wm.addParameter(&brightness_text_box_num);
@@ -271,9 +271,7 @@ void init_WifiManager()
             strlcpy(Settings.ChanelIDTelegram, addr_text_box2.getValue(), sizeof(Settings.ChanelIDTelegram));
             Settings.Timezone = atoi(time_text_box_num.getValue());
             // Serial.println(save_stats_to_nvs.getValue());
-            Settings.saveStats = (strncmp(save_stats_to_nvs.getValue(), "T", 1) == 0);
 #if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
-            Settings.invertColors = (strncmp(invertColors.getValue(), "T", 1) == 0);
 #endif
 #if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
             Settings.Brightness = atoi(brightness_text_box_num.getValue());
@@ -369,7 +367,6 @@ void init_WifiManager()
         Serial.println(Settings.Timezone);
 
 #if defined(ESP32_2432S028R) || defined(ESP32_2432S028_2USB)
-        Settings.invertColors = (strncmp(invertColors.getValue(), "T", 1) == 0);
         Serial.print("Colores Invertidos: ");
         Serial.println(Settings.invertColors);
 #endif

@@ -143,8 +143,8 @@ bool SDCard::loadConfigFile(TSettings *Settings)
                     {
                         Settings->Brightness = 250;
                     }
-                    // Serial.printf("Carteira Lida SD:%s\n", Settings.BtcWallet);
-                    Serial.printf("Carteira Lida SDs:%s\n", Settings->BtcWallet);
+                    // Serial.printf("Cartera Leída SD:%s\n", Settings.BtcWallet);
+                    Serial.printf("Cartera Leída SD:%s\n", Settings->BtcWallet);
                     return true;
                 }
                 else

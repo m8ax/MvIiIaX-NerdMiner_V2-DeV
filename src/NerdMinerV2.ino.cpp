@@ -686,7 +686,7 @@ void setup()
   // BaseType_t res = xTaskCreate(runWorker, name, 35000, (void*)name, 1, NULL);
   TaskHandle_t minerTask1, minerTask2 = NULL;
 #ifdef HARDWARE_SHA265
-  xTaskCreate(minerWorkerHw, "MvIiIaX-MinerHW-0", 4096, (void *)0, 3, &minerTask1);
+  xTaskCreate(minerWorkerHw, "MvIiIaX-MinerHW-0", 4096, (void *)0, 4, &minerTask1); // mi HW un punto por encima, sin fijarlo a un nucleo
 #else
   xTaskCreate(minerWorkerSw, "M8AX-MinerSW-0", 6000, (void *)0, 1, &minerTask1);
 #endif
@@ -697,7 +697,7 @@ void setup()
   esp_task_wdt_add(minerTask2);
 #endif
 
-  vTaskPrioritySet(NULL, 4);
+  vTaskPrioritySet(NULL, 2); // el loop no tiene que robarle al minero
 
   /******** MONITOR SETUP *****/
   setup_monitor();

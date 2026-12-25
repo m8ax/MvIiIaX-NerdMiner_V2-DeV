@@ -82,6 +82,7 @@ void minerWorkerHw(void *task_id);
 String printLocalTime(void);
 void resetStat();
 extern volatile uint32_t sharesRejected; // M8AX - shares rechazados por el pool desde el arranque
+extern volatile uint32_t sharesEnviados; // Cuento todos los shares que envio a la pool
 
 typedef struct
 {

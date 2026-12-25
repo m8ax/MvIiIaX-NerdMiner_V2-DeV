@@ -99,13 +99,17 @@ void resetToFirstScreen()
 // Lanza El Dado Y Una Moneda
 void monedaydado()
 {
-  currentDisplayDriver->current_cyclic_screen = 20;
+  // Solo si esta placa tiene esa pantalla: en placas con pocas
+  // pantallas el indice fijo leia fuera del array y habia panic.
+  if (currentDisplayDriver->num_cyclic_screens > 20)
+    currentDisplayDriver->current_cyclic_screen = 20;
 }
 
 // Reloj Mesilla De Noche
 void relojnoche()
 {
-  currentDisplayDriver->current_cyclic_screen = 10;
+  if (currentDisplayDriver->num_cyclic_screens > 10)
+    currentDisplayDriver->current_cyclic_screen = 10;
 }
 
 // Switches to the next cyclic screen without drawing it

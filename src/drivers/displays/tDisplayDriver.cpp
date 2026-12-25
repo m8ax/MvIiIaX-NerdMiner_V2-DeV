@@ -47,7 +47,7 @@
  *
  *                              PARA MÁS INFORMACIÓN LEER PDF
  *
- *                     Tmp. De Programación 33H - 13105 Líneas De Código
+ *                     Tmp. De Programación 33H - 13145 Líneas De Código
  *                     -------------------------------------------------
  *
  ********************************************************************************************/
@@ -55,6 +55,7 @@
 // Invocando las poderosas librerías que hacen posible esta obra maestra del minado nerd
 
 #include "displayDriver.h"
+#include "display.h"
 #ifdef T_DISPLAY
 #include <TFT_eSPI.h>
 #include "media/images_320_170.h"
@@ -75,6 +76,12 @@
 #include <limits.h>
 #include <stdio.h>
 #include "monitor.h"
+#include "mining.h"
+#if defined(PIPELINED_S3_MINING)
+#define M8AX_GET(h) shaGuardedGET(h)
+#else
+#define M8AX_GET(h) (h).GET()
+#endif
 #include <math.h>
 #include "time.h"
 #include <SPI.h>
@@ -102,6 +109,7 @@ struct moonData_t
 
 extern TSettings Settings;
 extern volatile uint32_t sharesRejected; // M8AX - shares rechazados por el pool ( mining.cpp )
+extern volatile uint32_t sharesEnviados; // Todos los shares que envio a la pool ( mining.cpp )
 extern nvMemory nvMem;
 void saveStat();
 
@@ -194,7 +202,10 @@ static moonData_t m8axFaseLuna(uint32_t ep); // se define mas abajo, junto a moo
 OpenFontRender render;
 TFT_eSPI tft = TFT_eSPI();
 TFT_eSprite background = TFT_eSprite(&tft);
-uint8_t grid[GRIDX][GRIDY], newgrid[GRIDX][GRIDY];
+// Juego de la Vida: 2 x 13.600 bytes que antes eran permanentes. Ahora se
+// reservan solo al entrar en esa pantalla y se liberan a los 5 s de salir,
+// como el resto de juegos.
+uint8_t (*grid)[GRIDY] = nullptr, (*newgrid)[GRIDY] = nullptr;
 uint16_t colors[] = {TFT_WHITE, TFT_RED, TFT_GREEN, TFT_BLUE, TFT_YELLOW, TFT_CYAN, TFT_MAGENTA, TFT_ORANGE, TFT_GREENYELLOW, TFT_PINK, TFT_LIGHTGREY, TFT_SKYBLUE, TFT_OLIVE, TFT_GOLD, TFT_SILVER};
 uint16_t coloris[] = {TFT_WHITE, TFT_YELLOW, TFT_CYAN, TFT_GREENYELLOW, TFT_LIGHTGREY, TFT_BLACK, TFT_ORANGE, TFT_GOLD, TFT_SILVER};
 int columna = 0, secondCounter = 0, random_number = 1, limite = 0, aciertos = 0, fallos = 0, totalci = 0, colorIndex = 0, colorI = 0;
@@ -520,7 +531,7 @@ void ajustarZonaHoraria()
     }
   }
   zonilla = Settings.Timezone;
-  Serial.println("M8AX - Combrobación De Ajuste De Hora ( TimeZone ), Correcta...");
+  Serial.println("M8AX - Comprobación De Ajuste De Hora ( TimeZone ), Correcta...");
 }
 
 /**
@@ -1190,7 +1201,11 @@ bool enviarMensajeATelegram(String &mensaje)
   client.setInsecure();
   Serial.println("M8AX - Enviando Mensaje A Telegram...");
 
+#if defined(PIPELINED_S3_MINING)
+  if (shaGuardedConnect(client, "api.telegram.org", 443))
+#else
   if (client.connect("api.telegram.org", 443))
+#endif
   {
     // Un solo bloque con cabecera + cuerpo, creado DESPUÉS de conectar y enviado de una vez
     uint8_t *pet = (uint8_t *)malloc(total);
@@ -1325,8 +1340,8 @@ bool recopilaTelegram()
   cadenaEnvio += "HR Actual - " + mineria.currentHashRate + " KH/s ( MAX - " + String(maxkh) + " | MIN - " + String(minkh) + " )\n";
   cadenaEnvio += "Temp. De CPU - " + mineria.temp + "° ( MAX - " + String(maxtemp) + "° | MIN - " + String(mintemp) + "° | TMP>70° - " + String(alertatemp) + " )\n";
   cadenaEnvio += "Plantillas De Bloque - " + mineria.templates + "\n";
-  cadenaEnvio += "Shares Enviados A La Pool - " + mineria.completedShares + "\n";
-  cadenaEnvio += "Shares Rechazados ( NO SON ERRORES ) - " + String((unsigned)sharesRejected) + "\n";
+  cadenaEnvio += "Shares 32 Bit/Enviados A La Pool - " + mineria.completedShares + "/" + String((unsigned)sharesEnviados) + "\n";
+  cadenaEnvio += "Shares Rechazados - " + String((unsigned)sharesRejected) + " - " + String(sharesEnviados ? 100.0 * sharesRejected / sharesEnviados : 0.0, 2) + "%\n";
   cadenaEnvio += "Mejor Dificultad Alcanzada - " + mineria.bestDiff + "\n";
   cadenaEnvio += "Dificultad De La Red - " + monedilla.netwrokDifficulty + "\n";
   cadenaEnvio += "Cómputo Total - " + mineria.totalKHashes + " KH - ( " + String(atof(mineria.totalKHashes.c_str()) / 1000, 3) + " MH )\n";
@@ -1412,7 +1427,7 @@ void datosPantallaTextoPlano()
   cadenaEnvio2 += ". HR Actual - " + mineria.currentHashRate + " KH/s ( MAX - " + String(maxkh) + " | MIN - " + String(minkh) + " )";
   cadenaEnvio2 += ". Temp. De CPU - " + mineria.temp + "g ( MAX - " + String(maxtemp) + "g | MIN - " + String(mintemp) + "g | TMP>70g - " + String(alertatemp) + " )";
   cadenaEnvio2 += ". Plantillas De Bloque - " + mineria.templates;
-  cadenaEnvio2 += ". Shares Enviados A La Pool - " + mineria.completedShares;
+  cadenaEnvio2 += ". Shares 32 Bit/Enviados A La Pool - " + mineria.completedShares + "/" + String((unsigned)sharesEnviados);
   cadenaEnvio2 += ". Mejor Dificultad Alcanzada - " + mineria.bestDiff;
   cadenaEnvio2 += ". Dificultad De La Red - " + monedilla.netwrokDifficulty;
   cadenaEnvio2 += ". Cómputo Total - " + mineria.totalKHashes + " KH - ( " + String(atof(mineria.totalKHashes.c_str()) / 1000, 3) + " MH )";
@@ -1514,7 +1529,7 @@ std::pair<String, String> obtenerCiudadYTemperatura(const String &ip)
       {
         h2.begin(urlTemp);
       }
-      int code = h2.GET();
+      int code = M8AX_GET(h2);
       if (code == HTTP_CODE_OK)
       {
         String cuerpo = h2.getString();
@@ -2374,7 +2389,7 @@ void obtenerNoticias()
     String urlnot = urls[indice];
     http.begin(urlnot);
     http.useHTTP10(true);
-    int httpCode = http.GET();
+    int httpCode = M8AX_GET(http);
     cadenanoti = "";
     if (httpCode == HTTP_CODE_OK)
     {
@@ -2485,7 +2500,7 @@ bool preciosBinanceLote(const char *host, float *precios)
   http.setTimeout(5000);
   if (!http.begin(client, url))
     return false;
-  int codigo = http.GET();
+  int codigo = M8AX_GET(http);
   if (codigo != 200)
   {
     Serial.printf("M8AX - %s Responde %d\n", host, codigo);
@@ -2520,7 +2535,7 @@ float precioBinanceUno(const char *host, const char *simbolo)
   if (!http.begin(client, url))
     return -1;
   float precio = -1;
-  if (http.GET() == 200)
+  if (M8AX_GET(http) == 200)
   {
     DynamicJsonDocument doc(256);
     if (!deserializeJson(doc, http.getString()))
@@ -2620,7 +2635,7 @@ String getQuote()
 
   while (!ok && attempts < maxAttempts)
   {
-    int httpResponseCode = http.GET();
+    int httpResponseCode = M8AX_GET(http);
     attempts++;
     taskYIELD();
 
@@ -6163,6 +6178,23 @@ static uint16_t vidaGen = 0;
 
 void tDisplay_m8axvida(unsigned long mElapsed)
 {
+  if (!grid)
+  {
+    grid = (uint8_t (*)[GRIDY])malloc(GRIDX * GRIDY);
+    newgrid = (uint8_t (*)[GRIDY])malloc(GRIDX * GRIDY);
+    if (!grid || !newgrid)
+    {
+      free(grid);
+      free(newgrid);
+      grid = nullptr;
+      newgrid = nullptr;
+      vidaInit = false;
+      Serial.println("M8AX - Sin RAM Para El Juego De La Vida, Paso A Otra Pantalla...");
+      switchToNextScreen();
+      return;
+    }
+    vidaInit = false;
+  }
   mining_data data = getMiningData(mElapsed);
   monedilla = getCoinData(mElapsed);
   relojete = getClockData(mElapsed);
@@ -6213,7 +6245,7 @@ void tDisplay_m8axvida(unsigned long mElapsed)
     computeCA();
     drawGrid();
     delay(GEN_DELAY);
-    memcpy(grid, newgrid, sizeof(grid));
+    memcpy(grid, newgrid, GRIDX * GRIDY);
     vidaGen++;
   }
   vidaUlt = millis();
@@ -12822,6 +12854,15 @@ void analiCadaSegundo(unsigned long frame)
   if (chMem && millis() - ch.ultLlamada > 5000)
     chMemLibera();
 
+  if (grid && millis() - vidaUlt > 5000)
+  {
+    free(grid);
+    free(newgrid);
+    grid = nullptr;
+    newgrid = nullptr;
+    vidaInit = false;
+  }
+
   if (startTime > 0 && uncontadormas > 50)
   {
     int temp = mineria.temp.toInt();
@@ -12987,8 +13028,7 @@ void analiCadaSegundo(unsigned long frame)
     tft.setTextSize(3), tft.setCursor(0, 0);
     const char *mensaje1 = (rndnumero % 2 == 0) ? "La Esperanza Es\nLo Ultimo Que\nSe Pierde...\nLo Conseguiremos!\n\n     VAMOS !" : "Hope Is The Last\nThing To Lose, We\nWill Achieve It!\n\n    COME ON !";
     tft.println(mensaje1);
-    tft.setTextSize(1);
-    tft.println("");
+    tft.setTextSize(1), tft.println("");
     tft.setTextSize(2), tft.setTextColor(TFT_WHITE), tft.println("     ... By M8AX ..."), delay(3000);
   }
 }

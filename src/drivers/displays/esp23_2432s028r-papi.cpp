@@ -217,7 +217,7 @@
  *
  *                                 HASHRATE - 950 / 1000 KH/S
  *
- *                     Tmp. De Programación 37H - 30470 Líneas De Código
+ *                     Tmp. De Programación 38H - 31135 Líneas De Código
  *                     -------------------------------------------------
  *
  ****************************************************************************************************************/
@@ -403,7 +403,10 @@ extern DisplayDriver *currentDisplayDriver;
 extern bool invertColors;
 extern TSettings Settings;
 extern volatile uint32_t sharesRejected; // M8AX - shares rechazados por el pool ( mining.cpp )
+extern volatile uint32_t sharesEnviados; // Todos los shares que envio a la pool ( mining.cpp )
 bool hasChangedScreen = true;
+static bool simDentro = false; // estoy en Simulaciones: al salir se apaga y al volver empieza de cero
+static void simLibera();       // suelta mi estado de Simulaciones al salir de la pantalla
 unsigned long lastAutoChange = 0;
 bool autoPantallas = true;
 
@@ -1092,9 +1095,15 @@ String quitarAcentos(String str)
 void displayQuote(String quote)
 {
   tft.setTextColor(TFT_WHITE); // Establecer color de texto
-  // Configuración de la fuente
+  // Pongo mi fuente antes de pintar: la pantalla anterior pudo dejar otra
+  // grande en tft y la frase salia enorme al venir hacia atras
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextDatum(TL_DATUM);
   int numCaracteres = quote.length();
-  if (numCaracteres <= 200)
+  // A tamaño 2 entran 26 por linea y 7 lineas sobre el pie: si no cabe
+  // entera la pongo a tamaño 1
+  if (numCaracteres <= 182)
   {
     tft.setTextSize(2);
   }
@@ -1107,6 +1116,11 @@ void displayQuote(String quote)
   tft.setTextColor(colors[colorI]);
   tft.drawLine(0, 20, 320, 20, colors[colorI]); // Dibujar línea de (0, y) a (320, y)
   tft.print(quitarAcentos(quote));
+  // Dejo la fuente como estaba para la siguiente pantalla
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(1);
+  tft.setTextDatum(TL_DATUM);
   quote = "";
   quote.reserve(0);
   taskYIELD();
@@ -1379,6 +1393,11 @@ void obtenerNoticias()
       if (itemIndex > 0)
       {
         hayNoticias = true;
+        // Pongo mi fuente antes de pintar: Prices o Frase pudieron
+        // dejar otra grande en tft y las noticias salian enormes
+        tft.setFreeFont(NULL);
+        tft.setTextFont(1);
+        tft.setTextDatum(TL_DATUM);
         tft.setCursor(1, 26);
         tft.setTextSize(1);
         colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -1403,6 +1422,11 @@ void obtenerNoticias()
   if (!hayNoticias)
   {
     Serial.println("M8AX - Ningún Feed Ha Dado Noticias.");
+    // Pongo mi fuente antes de pintar: Prices o Frase pudieron
+    // dejar otra grande en tft y las noticias salian enormes
+    tft.setFreeFont(NULL);
+    tft.setTextFont(1);
+    tft.setTextDatum(TL_DATUM);
     tft.setCursor(1, 26);
     tft.setTextSize(1);
     colorI = esp_random() % (sizeof(colors) / sizeof(colors[0]));
@@ -1838,6 +1862,15 @@ static M8Pen m8p;
 template <typename T>
 void M8Pen::print(const T &v)
 {
+  // Reaplico mi fuente y tamaño: otra pantalla pudo dejar los suyos en tft
+  if (gfx)
+    tft.setFreeFont(gfx);
+  else
+  {
+    tft.setFreeFont(NULL);
+    tft.setTextFont(fnt);
+  }
+  tft.setTextSize(gsz);
   M8Str m;
   m.print(v);
   const String &s = m.s;
@@ -3369,6 +3402,9 @@ static WebServer web(80);
 #define WEB_PASS "MinaTuPasta"
 #define WEB_RAM_MIN 16000
 
+// Solo mi pagina manda esta cabecera: una web ajena no puede ponerla sin CORS y aqui no se concede
+static bool webCsrfOk() { return web.header("X-M8AX") == "1"; }
+
 static const char WEB_CSS[] PROGMEM =
     "<!doctype html><meta charset=utf-8>"
     "<meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -3422,7 +3458,7 @@ static const char WEB_CSS[] PROGMEM =
     "function bx(a,f){"
     "var n=a.parentNode.querySelector('a.n'),p=new URL(n.href).searchParams.get(f?'d':'p');"
     "if(!confirm((f?'Borrar Carpeta Y Todo Su Contenido:\\n':'Borrar Archivo:\\n')+p))return false;"
-    "fetch('/x?p='+encodeURIComponent(p),{method:'POST'})"
+    "fetch('/x?p='+encodeURIComponent(p),{method:'POST',headers:{'X-M8AX':'1'}})"
     ".then(function(r){return r.text().then(function(t){if(!r.ok)alert(t);location.reload()})})"
     ".catch(function(){alert('Error')});"
     "return false}"
@@ -3433,49 +3469,49 @@ static const char WEB_CSS[] PROGMEM =
     "if(n>=t){location.reload();return}"
     "u.textContent='Subiendo '+(n+1)+'/'+t+' ...';"
     "var f=fs[n],fd=new FormData();fd.append('f',f,f.name);"
-    "fetch('/u?d='+d+'&r='+encodeURIComponent(f.webkitRelativePath||f.name),{method:'POST',body:fd})"
+    "fetch('/u?d='+d+'&r='+encodeURIComponent(f.webkitRelativePath||f.name),{method:'POST',headers:{'X-M8AX':'1'},body:fd})"
     ".then(function(r){if(r.ok){n++;s()}else r.text().then(function(m){alert(m);location.reload()})})"
     ".catch(function(){alert('Error');location.reload()})}"
     "s()}"
     "function rm(){"
     "if(!confirm('¿Reiniciar El Minero?'))return;"
-    "fetch('/r',{method:'POST'})"
+    "fetch('/r',{method:'POST',headers:{'X-M8AX':'1'}})"
     ".then(function(){document.body.innerHTML='<p style=padding:20px>Reiniciando... Recarga La Página En Unos 30 Segundos...<br><br><br>Mientras... Si Te Apetece, Puedes Ver Mi Canal De Youtube Y Suscribirte xD - <a href=\"https://youtube.com/m8ax\" target=\"_blank\" rel=\"noopener noreferrer\">https://youtube.com/m8ax</a></p>'})"
     ".catch(function(){alert('Error')})}"
     "function tg(s){"
-    "fetch('/t?v='+s.value,{method:'POST'})"
+    "fetch('/t?v='+s.value,{method:'POST',headers:{'X-M8AX':'1'}})"
     ".then(function(r){return r.text().then(function(t){alert(r.ok?'Guardado. Envío Cada '+s.options[s.selectedIndex].text:t)})})"
     ".catch(function(){alert('Error')})}"
     "function ps(s){"
-    "fetch('/s?n='+s.value,{method:'POST'})"
+    "fetch('/s?n='+s.value,{method:'POST',headers:{'X-M8AX':'1'}})"
     ".then(function(r){if(!r.ok)r.text().then(function(t){alert(t)})})"
     ".catch(function(){alert('Error')})}"
     "function lz(){"
-    "fetch('/l',{method:'POST'})"
+    "fetch('/l',{method:'POST',headers:{'X-M8AX':'1'}})"
     ".then(function(r){return r.text()})"
     ".then(function(t){document.getElementById('lz').textContent=t=='ON'?'Apagar Pantalla':'Encender Pantalla'})"
     ".catch(function(){alert('Error')});"
     "return false}"
     "function pq(){"
-    "fetch('/p',{method:'POST'})"
+    "fetch('/p',{method:'POST',headers:{'X-M8AX':'1'}})"
     ".then(function(r){return r.text()})"
     ".then(function(t){document.getElementById('pq').textContent=t=='ON'?'Parar Parpadeo':'Parpadear 60 s'})"
     ".catch(function(){alert('Error')});"
     "return false}"
     "function ld(){"
-    "fetch('/led',{method:'POST'})"
+    "fetch('/led',{method:'POST',headers:{'X-M8AX':'1'}})"
     ".then(function(r){return r.text()})"
     ".then(function(t){document.getElementById('ld').textContent=t=='ON'?'Apagar LEDs':'Encender LEDs'})"
     ".catch(function(){alert('Error')});"
     "return false}"
     "function nc(){"
-    "fetch('/n',{method:'POST'})"
+    "fetch('/n',{method:'POST',headers:{'X-M8AX':'1'}})"
     ".then(function(r){return r.text()})"
     ".then(function(t){document.getElementById('nc').textContent=t})"
     ".catch(function(){alert('Error')});"
     "return false}"
     "function au(){"
-    "fetch('/a',{method:'POST'})"
+    "fetch('/a',{method:'POST',headers:{'X-M8AX':'1'}})"
     ".then(function(r){return r.text()})"
     ".then(function(t){document.getElementById('au').textContent=t=='ON'?'Parar Automático':'Activar Automático'})"
     ".catch(function(){alert('Error')});"
@@ -3483,7 +3519,7 @@ static const char WEB_CSS[] PROGMEM =
     "var bt=0;function bv(s,g){"
     "var p=document.getElementById('bp');if(p)p.textContent=Math.round(s.value*100/255)+'%';"
     "var n=Date.now();if(!g&&n-bt<200)return;bt=n;"
-    "fetch('/b?v='+s.value+(g?'&g=1':''),{method:'POST'}).catch(function(){})}"
+    "fetch('/b?v='+s.value+(g?'&g=1':''),{method:'POST',headers:{'X-M8AX':'1'}}).catch(function(){})}"
     "function st(){"
     "var z=document.getElementById('lz'),q=document.getElementById('pq'),d=document.getElementById('ld'),u=document.getElementById('au');if(!z||!q||!d)return;"
     "fetch('/e').then(function(r){return r.text()}).then(function(t){"
@@ -3495,7 +3531,7 @@ static const char WEB_CSS[] PROGMEM =
     "}).catch(function(){})}"
     "setInterval(st,3000);"
     "function hs(){var h=document.getElementById('hr');if(!h)return;"
-    "fetch('/h').then(function(r){return r.text()}).then(function(t){h.textContent=t+' KH/s'}).catch(function(){})}"
+    "fetch('/h').then(function(r){return r.text()}).then(function(t){var a=t.split(',');h.textContent=a[0]+' KH/s';var m=document.getElementById('rm');if(m&&a[1])m.textContent=a[1];var f=document.getElementById('rf');if(f&&a[2])f.textContent=a[2]}).catch(function(){})}"
     "setInterval(hs,5000);"
 
     /* MENSAJE DIBUJADO */
@@ -3521,7 +3557,7 @@ static const char WEB_CSS[] PROGMEM =
     "for(i=0;i<19200;i++){k=i*4;if(d[k+3]<=100){s+='0';continue}bd=1e9;bj=1;for(j=1;j<16;j++){dr=d[k]-R[j];dg=d[k+1]-G[j];db=d[k+2]-B[j];dd=dr*dr+dg*dg+db*db;if(dd<bd){bd=dd;bj=j}}s+=bj.toString(16)}"
     "if(s.replace(/0/g,'')==''){alert('Dibuja Algo Primero');return false}"
     "var fd=new FormData();fd.append('d',new Blob([s]),'d.txt');"
-    "fetch('/m?f='+document.getElementById('pf').value.slice(1),{method:'POST',body:fd})"
+    "fetch('/m?f='+document.getElementById('pf').value.slice(1),{method:'POST',headers:{'X-M8AX':'1'},body:fd})"
     ".then(function(r){return r.text().then(function(t){alert(r.ok?'Mensaje En La Pantalla Del Minero':t)})})"
     ".catch(function(){alert('Error')});return false}"
 
@@ -3692,8 +3728,9 @@ static const char *const WEB_PANT[] = {
     "QR Bitcoin - Código QR Para Donar Bitcoin Con KH/s",                                  // 45 m8axScreen3
     "Gracias - Agradecimiento Con Enlaces A YouTube Y PayPal",                             // 46 m8axScreen4
     "Cine MSX - El Minero De M8AX, Película De 1 Minuto Con Fecha, Hora Y Hashrate",       // 47 Cine
-    "Mensaje - Dibujo Enviado Desde La Web",                                               // 48 Mensaje
-    "S O S - Fecha Y Hora, Hashrate Y S O S En Morse Parpadeando En Blanco Y Negro"};      // 49 SOS
+    "Simulaciones - Luna, Sol, Piscina, Quijote Y Mas Con Tu Hashrate",                    // 48 Simulaciones
+    "Mensaje - Dibujo Enviado Desde La Web",                                               // 49 Mensaje
+    "S O S - Fecha Y Hora, Hashrate Y S O S En Morse Parpadeando En Blanco Y Negro"};      // 50 SOS
 #define WEB_NPANT ((int)(sizeof(WEB_PANT) / sizeof(WEB_PANT[0])))
 
 /***************************************************************************
@@ -3719,8 +3756,9 @@ static const char *const WEB_PANT[] = {
 #define M46_W 160
 #define M46_H 120
 #define M46_BYTES ((M46_W * M46_H) / 2)
-#define M46_IDX 48            // índice de la pantalla Mensaje ( la penúltima: la última es S O S )
+#define M46_IDX 49            // índice de la pantalla Mensaje ( la penúltima: la última es S O S )
 #define SOS_IDX (M46_IDX + 1) // índice de la pantalla S O S ( la última )
+#define SIM_IDX (M46_IDX - 1) // índice de Simulaciones ( justo antes de Mensaje )
 
 static_assert((M46_W * M46_H) % 2 == 0 && 320 % M46_W == 0 && 240 % M46_H == 0 && 320 / M46_W == 240 / M46_H, "M46: Tamaño No Valido");
 
@@ -3903,7 +3941,7 @@ static void webMensajeSube()
   if (up.status == UPLOAD_FILE_START)
   {
     m46N = 0;
-    m46Ok = web.authenticate(WEB_USER, WEB_PASS);
+    m46Ok = web.authenticate(WEB_USER, WEB_PASS) && webCsrfOk();
     if (m46Ok)
     {
       m46Hay = false; // mientras llega, no hay dibujo válido ( solo si la clave es correcta )
@@ -3943,6 +3981,8 @@ static void webMensaje()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   if (!m46Ok || m46N != M46_W * M46_H)
   {
     if (!m46Hay)
@@ -4077,7 +4117,7 @@ static bool sdEtiqueta(char *o, size_t n)
   return true;
 }
 
-// GET /h -> hashrate actual en KH/s ( solo el número ). La web lo pide sola cada 5 segundos
+// GET /h -> hashrate, RAM libre y heap. La web lo pide sola cada 5 segundos, sin otra petición
 static void webHash()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
@@ -4085,8 +4125,12 @@ static void webHash()
   String h = mineria.currentHashRate;
   if (h.length() == 0 || h.length() > 12)
     h = "0";
+  char r[80];
+  snprintf(r, sizeof(r), "%s,RAM Libre %u KB · Heap %u KB,%u", h.c_str(),
+           (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024),
+           (unsigned)(ESP.getFreeHeap() / 1024));
   web.sendHeader("Cache-Control", "no-store");
-  web.send(200, "text/plain; charset=utf-8", h);
+  web.send(200, "text/plain; charset=utf-8", r);
 }
 
 static void webBarra()
@@ -4117,8 +4161,8 @@ static void webBarra()
     if (hr0.length() == 0 || hr0.length() > 12)
       hr0 = "0";
     snprintf(l, sizeof(l), "<span style='margin-left:auto;padding:6px 16px;background:#f7931a;color:#0f1419;border-radius:8px;text-align:center;line-height:1.15'>"
-                           "<b id=hr style='font-size:26px;white-space:nowrap'>%s KH/s</b><br><small>MAC %s</small></span></div>",
-             hr0.c_str(), mc);
+                           "<b id=hr style='font-size:26px;white-space:nowrap'>%s KH/s</b><br><small>MAC %s</small><br><small id=rm>RAM Libre %u KB &middot; Heap %u KB</small></span></div>",
+             hr0.c_str(), mc, (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
     webEnv(l);
   }
   snprintf(l, sizeof(l), "<div class=m><span class=b id=nc onclick='return nc()'>%s</span><br>De 20:00 a 08:00</div>",
@@ -4148,6 +4192,8 @@ static void webPantalla()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   int n = web.arg("n").toInt();
   if (!web.hasArg("n") || n < 0 || n >= currentDisplayDriver->num_cyclic_screens)
     return web.send(400, "text/plain; charset=utf-8", "Pantalla No Valida");
@@ -4162,6 +4208,8 @@ static void webPantallaLuz()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   esp32_2432S028R_AlternateScreenState();
   web.send(200, "text/plain; charset=utf-8", m8axPantallaOn ? "ON" : "OFF");
 }
@@ -4170,6 +4218,8 @@ static void webParpadeo()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   if (m8axParp)
   {
     m8axParp = false;
@@ -4189,6 +4239,8 @@ static void webLeds()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   m8axLedsApagados = !m8axLedsApagados;
   {
     Preferences pf;
@@ -4214,6 +4266,8 @@ static void webNoche()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   m8axNoche = (m8axNoche + 1) % 3;
   m8axDespierta = 0;
   Preferences pf;
@@ -4230,6 +4284,8 @@ static void webAuto()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   autoPantallas = !autoPantallas;
   if (autoPantallas)
     lastAutoChange = millis(); // que no salte de pantalla de golpe al activarlo
@@ -4248,6 +4304,8 @@ static void webBrillo()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   if (!web.hasArg("v"))
     return web.send(400, "text/plain; charset=utf-8", "Falta v");
   int v = web.arg("v").toInt();
@@ -4268,6 +4326,8 @@ static void webTelegram()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   int v = web.arg("v").toInt();
   if (!tgMinutosValido(v))
     return web.send(400, "text/plain; charset=utf-8", "Tiempo No Valido");
@@ -4468,6 +4528,8 @@ static void webBorrar()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   char p[128];
   strlcpy(p, web.arg("p").c_str(), sizeof(p));
   size_t l = strlen(p);
@@ -4532,7 +4594,7 @@ static void webSubida()
   {
     if (webSubF)
       webSubF.close();
-    if (!web.authenticate(WEB_USER, WEB_PASS) || !sdMonta() || !webSubRuta(ruta, sizeof(ruta), up.filename.c_str()))
+    if (!web.authenticate(WEB_USER, WEB_PASS) || !webCsrfOk() || !sdMonta() || !webSubRuta(ruta, sizeof(ruta), up.filename.c_str()))
     {
       webSubFallo = true;
       return;
@@ -4588,6 +4650,8 @@ static void webSubidaFin()
     webSdCierra();
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   if (fallo)
     return web.send(500, "text/plain; charset=utf-8", "Fallo Al Subir ( Nombre No Valido, SD Llena O Sin SD )");
   web.send(200, "text/plain; charset=utf-8", "OK");
@@ -4747,7 +4811,7 @@ static void webListar()
   snprintf(l, sizeof(l),
            "<div class=f>%d Carpetas &middot; %d Archivos &middot; %s En Esta Carpeta<br>"
            "Tarjeta %s %s%s &middot; Usado %s &middot; Libre %s<br>"
-           "RAM Libre %u KB &middot; WiFi %d dBm &middot; Activo %lud %02luh %02lum &middot; MAC %s</div></main>",
+           "RAM Libre <span id=rf>%u</span> KB &middot; WiFi %d dBm &middot; Activo %lud %02luh %02lum &middot; MAC %s</div></main>",
            nd, nf, tam, tipo, tar, nsd, u, v, (unsigned)(ESP.getFreeHeap() / 1024), WiFi.RSSI(), min / 1440, (min / 60) % 24, min % 60, mc);
   webEnv(l);
   web.sendContent("");
@@ -4792,6 +4856,8 @@ static void webReinicia()
 {
   if (!web.authenticate(WEB_USER, WEB_PASS))
     return web.requestAuthentication();
+  if (!webCsrfOk())
+    return web.send(403, "text/plain; charset=utf-8", "Prohibido");
   web.send(200, "text/plain; charset=utf-8", "Reiniciando");
   delay(500); // da tiempo a que la respuesta llegue al navegador
   ESP.restart();
@@ -4808,6 +4874,8 @@ void webAtender()
   {
     if (WiFi.status() != WL_CONNECTED)
       return;
+    static const char *cabCsrf[] = {"X-M8AX"};
+    web.collectHeaders(cabCsrf, 1);
     web.on("/", webListar);
     web.on("/f", webArchivo);
     web.on("/x", HTTP_POST, webBorrar);
@@ -4953,8 +5021,8 @@ bool recopilaTelegram()
   }
   cadenaEnvio += sdEspacioTexto() + "\n";
   cadenaEnvio += "Plantillas De Bloque - " + mineria.templates + "\n";
-  cadenaEnvio += "Shares Enviados A La Pool - " + mineria.completedShares + "\n";
-  cadenaEnvio += "Shares Rechazados ( NO SON ERRORES ) - " + String((unsigned)sharesRejected) + "\n";
+  cadenaEnvio += "Shares 32 Bit/Enviados A La Pool - " + mineria.completedShares + "/" + String((unsigned)sharesEnviados) + "\n";
+  cadenaEnvio += "Shares Rechazados - " + String((unsigned)sharesRejected) + " - " + String(sharesEnviados ? 100.0 * sharesRejected / sharesEnviados : 0.0, 2) + "%\n";
   cadenaEnvio += "Mejor Dificultad Alcanzada - " + mineria.bestDiff + "\n";
   cadenaEnvio += "Cómputo Total - " + mineria.totalKHashes + " KH - ( " + String(atof(mineria.totalKHashes.c_str()) / 1000, 3) + " MH )\n";
   cadenaEnvio += "Pool De Minería - " + Settings.PoolAddress + "\n";
@@ -5107,7 +5175,7 @@ void ajustarZonaHoraria()
     timeClient.setTimeOffset(3600 * Settings.Timezone);
   }
   zonilla = Settings.Timezone;
-  Serial.println("M8AX - Combrobación De Ajuste De Hora ( TimeZone ), Correcta...");
+  Serial.println("M8AX - Comprobación De Ajuste De Hora ( TimeZone ), Correcta...");
 }
 
 void esp32_2432S028R_Init(void)
@@ -15324,7 +15392,8 @@ void esp32_2432S028R_FractalScreen(unsigned long mElapsed)
   cuentita++;
   if (cuentita == 15)
   {
-    ajustarZonaHoraria(), obtenerLocYTemp();
+    ajustarZonaHoraria();
+    obtenerLocYTemp();
     obtenerVariacionesBTC(variacion1dia, variacion1semana);
   }
 }
@@ -21077,7 +21146,8 @@ void esp32_2432S028R_ECGScreen(unsigned long mElapsed)
   cuentita++;
   if (cuentita == 15)
   {
-    ajustarZonaHoraria(), obtenerLocYTemp();
+    ajustarZonaHoraria();
+    obtenerLocYTemp();
     obtenerVariacionesBTC(variacion1dia, variacion1semana);
   }
 }
@@ -28688,7 +28758,8 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
     }
     previousTouchMillis = currentMillis;
   }
-  if (autoPantallas && currentMillis - lastAutoChange >= 60000UL)
+  // Simulaciones no: pasa sola cuando acaba el ciclo entero y ha pasado el minuto
+  if (autoPantallas && currentDisplayDriver->current_cyclic_screen != SIM_IDX && currentMillis - lastAutoChange >= 60000UL)
   {
     lastAutoChange = currentMillis;
     currentDisplayDriver->current_cyclic_screen =
@@ -28697,6 +28768,13 @@ void esp32_2432S028R_DoLedStuff(unsigned long frame)
 
   if (currentScreen != currentDisplayDriver->current_cyclic_screen)
   {
+    if (currentScreen == SIM_IDX)
+      simLibera();
+    // Al cambiar de pantalla dejo la fuente como al arrancar, que si no la nueva hereda la de la anterior
+    tft.setFreeFont(NULL);
+    tft.setTextFont(1);
+    tft.setTextSize(1);
+    tft.setTextDatum(TL_DATUM);
     hasChangedScreen = true, lastAutoChange = currentMillis, ledsLibres(), ledUltimoManejo = 0;
   }
   currentScreen = currentDisplayDriver->current_cyclic_screen;
@@ -29252,7 +29330,8 @@ void esp32_2432S028R_BTCGraficaScreen(unsigned long mElapsed)
   cuentita++;
   if (cuentita == 15)
   {
-    ajustarZonaHoraria(), obtenerLocYTemp();
+    ajustarZonaHoraria();
+    obtenerLocYTemp();
     obtenerVariacionesBTC(variacion1dia, variacion1semana);
   }
 }
@@ -30151,6 +30230,592 @@ void esp32_2432S028R_CineScreen(unsigned long mElapsed)
 }
 
 /****************************************************************************************************************
+ *  SIMULACIONES - Mis simulaciones una detras de otra, con mi hashrate, tras el Cine.
+ *  En automatico el primer ciclo entero siempre: si acaba antes del minuto repite y al minuto paso.
+ *  Repinto solo lo que cambia, que si no el hashrate se resiente.
+ ****************************************************************************************************************/
+// Mi estado de Simulaciones vive solo mientras estoy en la pantalla: lo pido al entrar y lo suelto al salir,
+// que reservado siempre me comia RAM en todas las demas pantallas para nada.
+struct SimEstado
+{
+  int idx;
+  unsigned long desde;
+  unsigned long entrada;
+  bool acabada;
+  bool primeraHecha; // el primer ciclo entero ya acabo: si repite, al minuto paso
+  char ultTxt[3][96];
+  int barraW;
+  uint16_t barraCol;
+  int pintadaIdx;
+  int prevX, prevY;
+  int gotaY[28];
+  int txtAncho[4];
+  int piscinaAlto;
+  char ultHora[16], ultHash[48], ultPie[96];
+};
+static SimEstado *sim = NULL;
+
+static void simLibera()
+{
+  simDentro = false;
+  free(sim);
+  sim = NULL;
+}
+
+static void simDuraciones(double kh, double dur[10])
+{
+  double kmS = kh * 1000.0 * 64.0 * 2.5 / 1e6;
+  double litrosS = (kh * 1000.0 * 64.0) * 0.00005;
+  for (int i = 0; i < 10; i++)
+    dur[i] = 8.0;
+  double real[10] = {0, kmS > 0 ? 384400.0 / kmS : 0, kmS > 0 ? 10921.0 / kmS : 0,
+                     kmS > 0 ? 149600000.0 / kmS : 0, kmS > 0 ? 1390900.0 / kmS : 0, 0,
+                     litrosS > 0 ? 2500000.0 / litrosS : 0, 0, 0, 0};
+  for (int i = 0; i < 10; i++)
+    if (real[i] > 0)
+      dur[i] = real[i] < 6.0 ? 6.0 : (real[i] > 15.0 ? 15.0 : real[i]);
+}
+
+// Sin String en caliente: todo a buffers char, que asignar memoria 5 veces por segundo se nota.
+static void simTiempo(char *b, size_t n, double segundos)
+{
+  uint32_t s = !(segundos > 0) ? 0 : (segundos > 4294967000.0 ? 4294967000UL : (uint32_t)segundos);
+  snprintf(b, n, "%02ud %02uh %02um %02us", s / 86400, (s / 3600) % 24, (s / 60) % 60, s % 60);
+}
+
+static void simNum(char *b, size_t n, double v, int dec = 2)
+{
+  snprintf(b, n, "%.*f", dec, v);
+}
+
+static void simTexto(int y, const char *s, uint8_t tam, uint16_t col)
+{
+  tft.setFreeFont(NULL);
+  tft.setTextFont(1);
+  tft.setTextSize(tam);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextColor(col);
+  tft.drawString(s, 160, y);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextSize(1);
+}
+
+static void simLinea(int slot, int y, const char *s, uint8_t tam, uint16_t col, uint16_t bg, bool fondo)
+{
+  if (!fondo && strcmp(sim->ultTxt[slot], s) == 0)
+    return;
+  int anchoViejo = (int)strlen(sim->ultTxt[slot]) * 6 * tam;
+  int anchoNuevo = (int)strlen(s) * 6 * tam;
+  int ancho = anchoViejo > anchoNuevo ? anchoViejo : anchoNuevo;
+  tft.fillRect(160 - ancho / 2 - 2, y - 2, ancho + 4, tam * 8 + 4, bg);
+  strncpy(sim->ultTxt[slot], s, sizeof(sim->ultTxt[slot]) - 1);
+  sim->ultTxt[slot][sizeof(sim->ultTxt[slot]) - 1] = 0;
+  simTexto(y, s, tam, col);
+}
+
+static void simBarra(double frac, uint16_t col, uint16_t bg, bool fondo)
+{
+  if (frac < 0)
+    frac = 0;
+  if (frac > 1)
+    frac = 1;
+  int w = (int)(278 * frac);
+  if (fondo)
+  {
+    tft.drawRect(20, 196, 280, 12, TFT_DARKGREY);
+    tft.fillRect(21, 197, 278, 10, bg);
+    if (w > 0)
+      tft.fillRect(21, 197, w, 10, col);
+  }
+  else if (col != sim->barraCol)
+  {
+    if (w > 0)
+      tft.fillRect(21, 197, w, 10, col);
+    if (w < sim->barraW)
+      tft.fillRect(21 + w, 197, sim->barraW - w, 10, bg);
+  }
+  else if (w > sim->barraW)
+    tft.fillRect(21 + sim->barraW, 197, w - sim->barraW, 10, col);
+  else if (w < sim->barraW)
+    tft.fillRect(21 + w, 197, sim->barraW - w, 10, bg);
+  sim->barraW = w;
+  sim->barraCol = col;
+}
+
+static void simPinta(double kh, double frac, unsigned long ahora, bool fondo)
+{
+  const uint16_t bg = tft.color565(4, 6, 20);
+  double kmS = kh * 1000.0 * 64.0 * 2.5 / 1e6;
+  double t = ahora / 1000.0;
+  char buf[96], num[48];
+  static const char *const titulos[10] = {"Texto En Linea Recta", "A La Luna", "Circunferencia De La Luna",
+                                          "Al Sol", "Diametro Del Sol", "Gotas De Agua", "Piscina Olimpica",
+                                          "Andando A Pasos", "Libros Del Quijote", "Hashes En TxT"};
+  static const double objetivo[10] = {0, 384400.0, 10921.0, 149600000.0, 1390900.0, 0, 2500000.0, 0, 0, 0};
+
+  if (fondo)
+  {
+    sim->prevX = sim->prevY = -1;
+    sim->piscinaAlto = 0;
+    memset(sim->gotaY, -1, sizeof(sim->gotaY));
+    memset(sim->txtAncho, 0, sizeof(sim->txtAncho));
+    memset(sim->ultTxt, 0, sizeof(sim->ultTxt));
+    tft.fillScreen(bg);
+    for (int i = 0; i < 60; i++)
+    {
+      uint32_t r = (uint32_t)(i + 7) * 2654435761u;
+      tft.drawPixel(r % 320, (r >> 9) % 240, (i % 3 == 0) ? TFT_WHITE : TFT_DARKGREY);
+    }
+    tft.fillRect(0, 0, 320, 22, TFT_NAVY);
+    tft.setFreeFont(NULL);
+    tft.setTextFont(1);
+    tft.setTextSize(2);
+    tft.setTextColor(TFT_YELLOW);
+    tft.setCursor(6, 3);
+    tft.print("M8AX");
+    tft.setTextSize(1);
+    tft.setTextColor(TFT_CYAN);
+    tft.setCursor(58, 7);
+    tft.print("Simulaciones");
+    simTexto(28, titulos[sim->idx], 2, TFT_YELLOW);
+  }
+  if (fondo || strcmp(sim->ultHora, mineria.currentTime.c_str()) != 0)
+  {
+    strncpy(sim->ultHora, mineria.currentTime.c_str(), sizeof(sim->ultHora) - 1);
+    sim->ultHora[sizeof(sim->ultHora) - 1] = 0;
+    tft.fillRect(220, 0, 100, 22, TFT_NAVY);
+    tft.setFreeFont(NULL);
+    tft.setTextFont(1);
+    tft.setTextSize(1);
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextDatum(TR_DATUM);
+    tft.drawString(mineria.currentTime, 314, 7);
+    tft.setTextDatum(TL_DATUM);
+  }
+  snprintf(buf, sizeof(buf), "%s KH/s", mineria.currentHashRate.c_str());
+  if (fondo || strcmp(sim->ultHash, buf) != 0)
+  {
+    strncpy(sim->ultHash, buf, sizeof(sim->ultHash) - 1);
+    sim->ultHash[sizeof(sim->ultHash) - 1] = 0;
+    tft.fillRect(0, 46, 320, 12, bg);
+    simTexto(48, buf, 1, TFT_DARKGREY);
+  }
+
+  switch (sim->idx)
+  {
+  case 0:
+  {
+    if (fondo)
+    {
+      simTexto(66, "Si Cada Hash (64 Caracteres) Se Escribiera", 1, TFT_WHITE);
+      simTexto(80, "En Linea Recta, Letra De Libro De 2,5 mm", 1, TFT_WHITE);
+    }
+    tft.setFreeFont(NULL);
+    tft.setTextFont(1);
+    tft.setTextSize(1);
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(TFT_GREEN, bg);
+    for (int fila = 0; fila < 4; fila++)
+    {
+      char s[37];
+      int despl = (int)(t * 30 + fila * 17) % 16;
+      const char *hex = "0123456789abcdef";
+      for (int i = 0; i < 36; i++)
+        s[i] = hex[(i + despl + fila * 5) % 16];
+      s[36] = 0;
+      tft.drawString(s, 160, 104 + fila * 14);
+    }
+    tft.setTextDatum(TL_DATUM);
+    simNum(num, sizeof(num), kmS);
+    snprintf(buf, sizeof(buf), "Generaria Texto A - %s km/s", num);
+    simLinea(0, 170, buf, 1, TFT_CYAN, bg, fondo);
+    simBarra(frac, TFT_GREEN, bg, fondo);
+    break;
+  }
+  case 1:
+  case 3:
+  {
+    bool luna = sim->idx == 1;
+    int fin = luna ? 271 : 260;
+    if (fondo)
+    {
+      tft.fillCircle(36, 128, 16, TFT_SKYBLUE);
+      tft.setTextSize(1);
+      tft.setTextColor(TFT_WHITE);
+      tft.setTextDatum(TC_DATUM);
+      tft.drawString("Tierra", 36, 150);
+      if (luna)
+      {
+        tft.fillCircle(284, 128, 13, tft.color565(222, 230, 240));
+        tft.fillCircle(279, 123, 3, TFT_DARKGREY);
+        tft.drawString("Luna", 284, 150);
+      }
+      else
+      {
+        tft.fillCircle(284, 128, 24, TFT_YELLOW);
+        tft.drawCircle(284, 128, 24, TFT_ORANGE);
+        tft.drawString("Sol", 284, 158);
+      }
+      tft.setTextDatum(TL_DATUM);
+      simTexto(66, luna ? "A La Luna Llegariamos En" : "Al Sol Llegariamos En", 1, TFT_WHITE);
+      tft.drawLine(52, 128, fin, 128, TFT_DARKGREY);
+    }
+    int x = 52 + (int)(frac * (fin - 52));
+    if (fondo || x != sim->prevX)
+    {
+      if (sim->prevX >= 0)
+      {
+        int ex = sim->prevX - 13;
+        if (ex < 53)
+          ex = 53;
+        tft.fillRect(ex, 123, sim->prevX + 5 - ex, 11, bg);
+        tft.drawLine(ex, 128, fin, 128, TFT_DARKGREY);
+      }
+      tft.fillCircle(x, 128, 4, TFT_RED);
+      tft.drawLine(x - 12, 128, x - 4, 128, TFT_ORANGE);
+      sim->prevX = x;
+    }
+    simTiempo(buf, sizeof(buf), kmS > 0 ? objetivo[sim->idx] / kmS : 0);
+    simLinea(0, 84, buf, 2, TFT_CYAN, bg, fondo);
+    snprintf(buf, sizeof(buf), "%s%ld km", luna ? "Distancia Luna - 384400 km   " : "Distancia Sol - 149600000 km   ",
+             (long)(frac * objetivo[sim->idx] + 0.5));
+    simLinea(1, 172, buf, 1, TFT_DARKGREY, bg, fondo);
+    simBarra(frac, TFT_CYAN, bg, fondo);
+    break;
+  }
+  case 2:
+  {
+    if (fondo)
+    {
+      tft.fillCircle(160, 134, 20, tft.color565(222, 230, 240));
+      tft.fillCircle(153, 128, 4, TFT_DARKGREY);
+      tft.fillCircle(167, 141, 3, TFT_DARKGREY);
+      simTexto(66, "Recorreriamos La Circunferencia De La Luna En", 1, TFT_WHITE);
+      tft.drawCircle(160, 134, 28, TFT_DARKGREY);
+    }
+    double ang = -1.5708 + frac * 6.28318;
+    int x = 160 + (int)(cos(ang) * 28);
+    int y = 134 + (int)(sin(ang) * 28);
+    if (fondo || x != sim->prevX || y != sim->prevY)
+    {
+      if (sim->prevX >= 0)
+      {
+        tft.fillRect(sim->prevX - 5, sim->prevY - 5, 11, 11, bg);
+        tft.drawCircle(160, 134, 28, TFT_DARKGREY);
+      }
+      sim->prevX = x;
+      sim->prevY = y;
+      tft.fillCircle(x, y, 4, TFT_RED);
+    }
+    simTiempo(buf, sizeof(buf), kmS > 0 ? objetivo[sim->idx] / kmS : 0);
+    simLinea(0, 82, buf, 2, TFT_CYAN, bg, fondo);
+    snprintf(buf, sizeof(buf), "Circunferencia Luna - 10921 km   %ld km", (long)(frac * objetivo[sim->idx] + 0.5));
+    simLinea(1, 172, buf, 1, TFT_DARKGREY, bg, fondo);
+    simBarra(frac, TFT_CYAN, bg, fondo);
+    break;
+  }
+  case 4:
+  {
+    if (fondo)
+    {
+      tft.fillCircle(160, 136, 26, TFT_YELLOW);
+      tft.drawCircle(160, 136, 26, TFT_ORANGE);
+      simTexto(66, "Recorreriamos El Diametro Del Sol En", 1, TFT_WHITE);
+    }
+    int x = 134 + (int)(frac * 52);
+    if (fondo || x != sim->prevX)
+    {
+      tft.fillRect(132, 131, 56, 11, TFT_YELLOW);
+      tft.drawLine(134, 136, x, 136, TFT_RED);
+      tft.fillCircle(x, 136, 4, TFT_RED);
+      sim->prevX = x;
+    }
+    simTiempo(buf, sizeof(buf), kmS > 0 ? objetivo[sim->idx] / kmS : 0);
+    simLinea(0, 82, buf, 2, TFT_CYAN, bg, fondo);
+    snprintf(buf, sizeof(buf), "Diametro Sol - 1390900 km   %ld km", (long)(frac * objetivo[sim->idx] + 0.5));
+    simLinea(1, 174, buf, 1, TFT_DARKGREY, bg, fondo);
+    simBarra(frac, TFT_ORANGE, bg, fondo);
+    break;
+  }
+  case 5:
+  {
+    double litrosS = (kh * 1000.0 * 64.0) * 0.00005;
+    if (fondo)
+    {
+      simTexto(66, "Si Cada Caracter De Un Hash Fuera", 1, TFT_WHITE);
+      simTexto(80, "Una Gota De Agua De 0,00005 Litros", 1, TFT_WHITE);
+    }
+    for (int i = 0; i < 28; i++)
+    {
+      int x = 24 + (i * 37) % 272;
+      int y = 100 + (int)fmod(t * (40 + (i % 5) * 14) + i * 23, 62.0);
+      if (sim->gotaY[i] >= 0 && sim->gotaY[i] != y)
+        tft.fillRect(x, sim->gotaY[i], 2, 5, bg);
+      if (sim->gotaY[i] != y)
+        tft.fillRect(x, y, 2, 5, TFT_SKYBLUE);
+      sim->gotaY[i] = y;
+    }
+    simNum(num, sizeof(num), litrosS);
+    snprintf(buf, sizeof(buf), "%s Litros/s", num);
+    simLinea(0, 168, buf, 2, TFT_CYAN, bg, fondo);
+    simBarra(frac, TFT_SKYBLUE, bg, fondo);
+    break;
+  }
+  case 6:
+  {
+    double litrosS = (kh * 1000.0 * 64.0) * 0.00005;
+    if (fondo)
+    {
+      simTexto(64, "Llenariamos Una Piscina Olimpica En", 1, TFT_WHITE);
+      tft.drawRect(30, 104, 260, 66, TFT_WHITE);
+      for (int i = 1; i < 6; i++)
+        tft.drawLine(30 + i * 43, 104, 30 + i * 43, 170, TFT_DARKGREY);
+    }
+    int alto = (int)(64 * frac);
+    if (alto != sim->piscinaAlto)
+    {
+      int arriba = 169 - alto;
+      int arribaViejo = 169 - sim->piscinaAlto;
+      if (alto > sim->piscinaAlto)
+        tft.fillRect(31, arriba, 258, arribaViejo - arriba, TFT_BLUE);
+      else
+        tft.fillRect(31, arribaViejo, 258, arriba - arribaViejo, bg);
+      int y0 = arriba < arribaViejo ? arriba : arribaViejo;
+      int y1 = arriba > arribaViejo ? arriba : arribaViejo;
+      for (int i = 1; i < 6; i++)
+        tft.drawLine(30 + i * 43, y0, 30 + i * 43, y1, TFT_DARKGREY);
+      sim->piscinaAlto = alto;
+    }
+    simTiempo(buf, sizeof(buf), litrosS > 0 ? objetivo[sim->idx] / litrosS : 0);
+    simLinea(0, 80, buf, 2, TFT_CYAN, bg, fondo);
+    snprintf(buf, sizeof(buf), "Piscina Olimpica - 2500000 Litros   %ld Litros", (long)(frac * objetivo[sim->idx] + 0.5));
+    simLinea(1, 176, buf, 1, TFT_DARKGREY, bg, fondo);
+    simBarra(frac, TFT_BLUE, bg, fondo);
+    break;
+  }
+  case 7:
+  {
+    double kmAndando = kh * 0.0007;
+    if (fondo)
+      simTexto(64, "Si Cada KH/s Fuera Un Paso De 0,0007 km", 1, TFT_WHITE);
+    simNum(num, sizeof(num), kmAndando, 5);
+    snprintf(buf, sizeof(buf), "Andarias A - %s km/s", num);
+    simLinea(0, 80, buf, 2, TFT_CYAN, bg, fondo);
+    simNum(num, sizeof(num), kmAndando * 3600.0, 5);
+    snprintf(buf, sizeof(buf), "%s Km/h", num);
+    simLinea(1, 98, buf, 2, TFT_CYAN, bg, fondo);
+    int x = 30 + (int)(frac * 260);
+    double paso = sin(t * 10.0);
+    if (sim->prevX >= 0)
+      tft.fillRect(sim->prevX - 16, 116, 33, 57, bg);
+    tft.drawLine(10, 172, 310, 172, TFT_DARKGREY);
+    tft.fillCircle(x, 126, 7, TFT_YELLOW);
+    tft.drawLine(x, 133, x, 152, TFT_WHITE);
+    tft.drawLine(x, 152, x + (int)(paso * 12), 172, TFT_WHITE);
+    tft.drawLine(x, 152, x - (int)(paso * 12), 172, TFT_WHITE);
+    tft.drawLine(x, 138, x - (int)(paso * 10), 150, TFT_WHITE);
+    tft.drawLine(x, 138, x + (int)(paso * 10), 150, TFT_WHITE);
+    sim->prevX = x;
+    simBarra(frac, TFT_GREEN, bg, fondo);
+    break;
+  }
+  case 8:
+  {
+    double quijotesS = (kh * 1000.0 * 64.0) / 2034611.0;
+    if (fondo)
+    {
+      simTexto(64, "Libros Del Quijote Escritos", 1, TFT_WHITE);
+      simTexto(80, "Quijote - 2034611 Caracteres", 1, TFT_DARKGREY);
+      tft.drawRect(105, 100, 110, 66, TFT_BROWN);
+      tft.fillRect(110, 105, 100, 56, tft.color565(240, 230, 200));
+      tft.drawLine(160, 105, 160, 161, TFT_BROWN);
+      for (int fila = 0; fila < 5; fila++)
+      {
+        tft.drawLine(116, 114 + fila * 10, 154, 114 + fila * 10, TFT_DARKGREY);
+        tft.drawLine(166, 114 + fila * 10, 204, 114 + fila * 10, TFT_DARKGREY);
+      }
+    }
+    simNum(num, sizeof(num), quijotesS);
+    snprintf(buf, sizeof(buf), "%s QJS/s", num);
+    simLinea(0, 174, buf, 2, TFT_CYAN, bg, fondo);
+    simBarra(frac, TFT_BROWN, bg, fondo);
+    break;
+  }
+  default:
+  {
+    double mbS = (kh * 1000.0 * 64.0) / 1048576.0;
+    double tbDia = mbS * 86400.0 / 1024.0 / 1024.0;
+    if (fondo)
+    {
+      simTexto(64, "Si Grabamos Hashes En TxT", 1, TFT_WHITE);
+      simTexto(80, "La Velocidad Seria", 1, TFT_WHITE);
+      tft.drawRect(110, 100, 100, 62, TFT_DARKGREY);
+      tft.fillRect(115, 105, 90, 40, TFT_BLACK);
+      simTexto(148, "TxT", 1, TFT_WHITE);
+    }
+    for (int fila = 0; fila < 4; fila++)
+    {
+      int ancho = 20 + (int)fmod(t * 60 + fila * 31, 62.0);
+      if (ancho > sim->txtAncho[fila])
+        tft.fillRect(120 + sim->txtAncho[fila], 110 + fila * 9, ancho - sim->txtAncho[fila], 4, TFT_GREEN);
+      else if (ancho < sim->txtAncho[fila])
+        tft.fillRect(120 + ancho, 110 + fila * 9, sim->txtAncho[fila] - ancho, 4, TFT_BLACK);
+      sim->txtAncho[fila] = ancho;
+    }
+    char num2[48];
+    simNum(num, sizeof(num), mbS);
+    simNum(num2, sizeof(num2), tbDia);
+    snprintf(buf, sizeof(buf), "%s MB/s - %s TB/Dia", num, num2);
+    simLinea(0, 172, buf, 2, TFT_CYAN, bg, fondo);
+    simBarra(frac, TFT_GREEN, bg, fondo);
+    break;
+  }
+  }
+  snprintf(buf, sizeof(buf), "%s KH/s  Shares %s/%lu%s", mineria.currentHashRate.c_str(),
+           mineria.completedShares.c_str(), (unsigned long)sharesRejected,
+#if M46_AUTO
+           autoPantallas ? "  [MODO AUTO]" : ""
+#else
+           ""
+#endif
+  );
+  if (fondo || strcmp(sim->ultPie, buf) != 0)
+  {
+    strncpy(sim->ultPie, buf, sizeof(sim->ultPie) - 1);
+    sim->ultPie[sizeof(sim->ultPie) - 1] = 0;
+    tft.fillRect(0, 224, 320, 16, TFT_NAVY);
+    tft.setTextSize(1);
+    tft.setTextColor(TFT_CYAN);
+    tft.setCursor(6, 229);
+    tft.print(buf);
+  }
+  tft.setTextFont(1);
+  tft.setTextSize(1);
+  tft.setTextDatum(TL_DATUM);
+}
+
+void esp32_2432S028R_SimulacionesScreen(unsigned long mElapsed)
+{
+  mineria = getMiningData(mElapsed);
+  const unsigned long entrada = millis();
+  if (!simDentro) // acabo de entrar, venga de donde venga: pido mi estado y ciclo y minuto desde cero
+  {
+    sim = (SimEstado *)calloc(1, sizeof(SimEstado));
+    if (!sim) // sin RAM no entro: paso a la siguiente y ya volvere
+    {
+      currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+      return;
+    }
+    simDentro = true;
+    sim->idx = 0;
+    sim->desde = entrada;
+    sim->entrada = entrada;
+    sim->acabada = false;
+    sim->primeraHecha = false;
+    sim->barraW = -1;
+    sim->pintadaIdx = -1;
+    sim->prevX = sim->prevY = -1;
+  }
+  if (hasChangedScreen) // un aviso encima solo repinta, no me reinicia las simulaciones
+  {
+    hasChangedScreen = false;
+    sim->pintadaIdx = -1;
+  }
+  double kh = mineria.currentHashRate.toFloat();
+  double dur[10];
+  simDuraciones(kh, dur);
+  unsigned long ultPinta = 0, ultDatos = entrada, ultLeds = 0, lastTouchChk = 0;
+  while (millis() - entrada < 1000UL)
+  {
+    unsigned long now = millis();
+    if (now - lastTouchChk >= 40 && now - previousTouchMillis >= 500)
+    {
+      lastTouchChk = now;
+      int16_t t_x, t_y;
+      if (touch.getXY(t_x, t_y))
+      {
+        previousTouchMillis = now;
+#if M46_AUTO
+        autoPantallas = false;
+#endif
+        bloqueAvisoActivo = false;
+        if (((t_x > 109) && (t_x < 211)) && ((t_y > 185) && (t_y < 241)))
+        {
+          cartelNoToques();
+          hasChangedScreen = true;
+        }
+        else if ((t_x > 235) && ((t_y > 0) && (t_y < 16)))
+          esp32_2432S028R_AlternateScreenState();
+        else if (t_x > 160)
+          currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+        else
+        {
+          currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->current_cyclic_screen - 1;
+          if (currentDisplayDriver->current_cyclic_screen < 0)
+            currentDisplayDriver->current_cyclic_screen = currentDisplayDriver->num_cyclic_screens - 1;
+        }
+        if (currentDisplayDriver->current_cyclic_screen != SIM_IDX)
+          simLibera();
+        break;
+      }
+    }
+    if (!sim->acabada && now - sim->desde >= (unsigned long)(dur[sim->idx] * 1000.0))
+    {
+      sim->desde += (unsigned long)(dur[sim->idx] * 1000.0);
+      if (sim->idx == 9)
+      {
+        sim->acabada = true;
+        sim->primeraHecha = true;
+      }
+      else
+        sim->idx++;
+    }
+#if M46_AUTO
+    if (autoPantallas && sim->primeraHecha && now - sim->entrada >= 60000UL) // primer ciclo hecho y minuto cumplido: paso, aunque la repeticion vaya a mitad
+    {
+      currentDisplayDriver->current_cyclic_screen = (currentDisplayDriver->current_cyclic_screen + 1) % currentDisplayDriver->num_cyclic_screens;
+      lastAutoChange = now;
+      simLibera();
+      break;
+    }
+#endif
+    if (sim->acabada)
+    {
+      sim->idx = 0;
+      sim->desde = now;
+      sim->acabada = false;
+    }
+    if (now - ultDatos >= 1000)
+    {
+      ultDatos = now;
+      mineria = getMiningData(mElapsed);
+      kh = mineria.currentHashRate.toFloat();
+      simDuraciones(kh, dur);
+    }
+    if (ultPinta == 0 || now - ultPinta >= 200)
+    {
+      ultPinta = now;
+      double frac = (now - sim->desde) / (dur[sim->idx] * 1000.0);
+      simPinta(kh, frac > 1 ? 1 : frac, now, sim->pintadaIdx != sim->idx);
+      sim->pintadaIdx = sim->idx;
+      if (ultLeds == 0 || now - ultLeds >= 500)
+      {
+        ultLeds = now;
+        manejandoLeds(kh);
+        actualizaLeds();
+      }
+    }
+    webAtender();
+    if (currentDisplayDriver->current_cyclic_screen != SIM_IDX) // me han sacado desde la web o con un mensaje
+    {
+      simLibera();
+      break;
+    }
+    delay(5);
+  }
+}
+
+/****************************************************************************************************************
  *
  *   Escrito por: M8AX
  *
@@ -30424,11 +31089,11 @@ void esp32_2432S028R_SosScreen(unsigned long mElapsed)
   }
 }
 
-CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_BTCGraficaScreen, esp32_2432S028R_HalvingScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_PreciosScreen, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4, esp32_2432S028R_CineScreen, esp32_2432S028R_MensajeScreen, esp32_2432S028R_SosScreen};
+CyclicScreenFunction esp32_2432S028RCyclicScreens[] = {esp32_2432S028R_MinerScreen, esp32_2432S028R_BTCprice, esp32_2432S028R_ClockScreen, esp32_2432S028R_BTCGraficaScreen, esp32_2432S028R_HalvingScreen, esp32_2432S028R_WeatherScreen, esp32_2432S028R_AstroScreen, esp32_2432S028R_ECGScreen, tDisplay_granHash, tDisplay_hashGigante, RelojDeNumeros, tDisplay_m8axScreen7, esp32_2432S028R_m8axScreen1, esp32_2432S028R_m8axScreen2, tDisplay_m8axScreenMegaNerd, tDisplay_m8axScreen5, tDisplay_m8axScreen6, esp32_2432S028R_PreciosScreen, esp32_2432S028R_BannerScreen, tDisplay_Primos, esp32_2432S028R_CifrasScreen, esp32_2432S028R_HanoiScreen, esp32_2432S028R_TetrisScreen, esp32_2432S028R_AjedrezScreen, esp32_2432S028R_GalaxianScreen, esp32_2432S028R_NemesisScreen, esp32_2432S028R_AsteroidesScreen, esp32_2432S028R_PongScreen, esp32_2432S028R_KrakoutScreen, esp32_2432S028R_SnakeScreen, esp32_2432S028R_FlappyHashScreen, esp32_2432S028R_DoomScreen, esp32_2432S028R_LifeScreen, esp32_2432S028R_FractalScreen, esp32_2432S028R_Fractal3DScreen, esp32_2432S028R_AtractoresScreen, esp32_2432S028R_GalaxiasScreen, esp32_2432S028R_RainScreen, esp32_2432S028R_AcuarioScreen, esp32_2432S028R_DemoScreen, esp32_2432S028R_monedaYdado, esp32_2432S028R_NotasScreen, esp32_2432S028R_CalcScreen, esp32_2432S028R_SimonScreen, esp32_2432S028R_Conecta4Screen, tDisplay_m8axScreen3, tDisplay_m8axScreen4, esp32_2432S028R_CineScreen, esp32_2432S028R_SimulacionesScreen, esp32_2432S028R_MensajeScreen, esp32_2432S028R_SosScreen};
 
 // Si se añade una pantalla y se olvida la lista de la web ( o se mueve Mensaje ), que no compile
-static_assert(sizeof(esp32_2432S028RCyclicScreens) / sizeof(esp32_2432S028RCyclicScreens[0]) == WEB_NPANT, "WEB_PANT[] y el array de pantallas tienen que tener las mismas pantallas");
-static_assert(M46_IDX == WEB_NPANT - 2, "Mensaje tiene que ser la penúltima: la última es S O S");
+static_assert(sizeof(esp32_2432S028RCyclicScreens) / sizeof(esp32_2432S028RCyclicScreens[0]) == WEB_NPANT, "WEB_PANT[] Y El Array De Pantallas Tienen Que Tener Las Mismas Pantallas");
+static_assert(M46_IDX == WEB_NPANT - 2, "Mensaje Tiene Que Ser La Penúltima: La Última Es S O S");
 
 DisplayDriver esp32_2432S028RDriver = {
     esp32_2432S028R_Init,

@@ -1,4 +1,4 @@
 git status
 git add .
-git commit -m "M8AX - Added To Webflash: Raspberry Pi Miner With 50 Screens + 1 Extra Pi-Exclusive Screen"
+git commit -m "Final version: 51 screens, simulations screen, English ESP32-2432S028R version in webflash, pool authorization, multi-line subscribe, JSON escaping, checkValid fix, bounded pool reading, monitor timeouts, S3 TLS guard, fixed build date 10/11"
 git push

@@ -6,6 +6,11 @@
 #include <WiFiUdp.h>
 #include <list>
 #include "mining.h"
+#if defined(PIPELINED_S3_MINING)
+#define M8AX_GET(h) shaGuardedGET(h)
+#else
+#define M8AX_GET(h) (h).GET()
+#endif
 #include "utils.h"
 #include "monitor.h"
 #include "drivers/storage/storage.h"
@@ -61,13 +66,16 @@ void updateGlobalData(void)
 
     if (WiFi.status() != WL_CONNECTED)
       return;
+    // Marca del intento: si la API falla no se reintenta en cada refresco
+    mGlobalUpdate = millis();
 
     // Make first API call to get global hash and current difficulty
     HTTPClient http;
     try
     {
+      http.setTimeout(10000);
       http.begin(getGlobalHash);
-      int httpCode = http.GET();
+      int httpCode = M8AX_GET(http);
 
       if (httpCode == HTTP_CODE_OK)
       {
@@ -94,8 +102,9 @@ void updateGlobalData(void)
       http.end();
 
       // Make third API call to get fees
+      http.setTimeout(10000);
       http.begin(getFees);
-      httpCode = http.GET();
+      httpCode = M8AX_GET(http);
 
       if (httpCode == HTTP_CODE_OK)
       {
@@ -140,12 +149,15 @@ String getBlockHeight(void)
 
     if (WiFi.status() != WL_CONNECTED)
       return current_block;
+    // Marca del intento: si la API falla no se reintenta en cada refresco
+    mHeightUpdate = millis();
 
     HTTPClient http;
     try
     {
+      http.setTimeout(10000);
       http.begin(getHeightAPI);
-      int httpCode = http.GET();
+      int httpCode = M8AX_GET(http);
 
       if (httpCode == HTTP_CODE_OK)
       {
@@ -177,12 +189,15 @@ String getBTCprice(void)
 
     if (WiFi.status() != WL_CONNECTED)
       return String(bitcoin_price) + "$";
+    // Marca del intento: si la API falla no se reintenta en cada refresco
+    mBTCUpdate = millis();
 
     HTTPClient http;
     try
     {
+      http.setTimeout(10000);
       http.begin(getBTCAPI);
-      int httpCode = http.GET();
+      int httpCode = M8AX_GET(http);
 
       if (httpCode == HTTP_CODE_OK)
       {

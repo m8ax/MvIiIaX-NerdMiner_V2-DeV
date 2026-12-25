@@ -121,6 +121,7 @@
 
 extern TSettings Settings;
 extern volatile uint32_t sharesRejected;
+extern volatile uint32_t sharesEnviados; // Todos los shares que envio a la pool ( mining.cpp )
 extern nvMemory nvMem;
 void saveStat();
 
@@ -1903,8 +1904,8 @@ bool recopilaTelegram()
   cadenaEnvio += "Tiempo De CPU A Más De 75° - ";
   cadenaEnvio += (String(convertirTiempoNoMinando(alertatemp)).c_str());
   cadenaEnvio += "\nPlantillas De Bloque - " + data.templates + "\n";
-  cadenaEnvio += "Sha. Env. Al Pool - " + data.completedShares + "\n";
-  cadenaEnvio += "Sha. Rech. ( NO ERRORES ) - " + String((unsigned)sharesRejected) + "\n";
+  cadenaEnvio += "Sha. 32 Bit/Env. Al Pool - " + data.completedShares + "/" + String((unsigned)sharesEnviados) + "\n";
+  cadenaEnvio += "Sha. Rech. - " + String((unsigned)sharesRejected) + " - " + String(sharesEnviados ? 100.0 * sharesRejected / sharesEnviados : 0.0, 2) + "%\n";
   cadenaEnvio += "Mejor Dif. Alcanzada - " + data.bestDiff + "\n";
   cadenaEnvio += "Cómputo Total - " + String(atof(data.totalKHashes.c_str()), 0) + " KH - ( " + String(atof(data.totalKHashes.c_str()) / 1e3, 3) + " MH | " + String(atof(data.totalKHashes.c_str()) / 1e6, 3) + " GH | " + String(atof(data.totalKHashes.c_str()) / 1e9, 3) + " TH )\n";
   cadenaEnvio += "Pool De Minería - " + Settings.PoolAddress + "\n";
@@ -2206,8 +2207,8 @@ void noDisplay_NoScreen(unsigned long mElapsed)
     Serial.printf(">>> M8AX - Bloques Válidos - %s\n", data.valids.c_str());
     Serial.printf(">>> M8AX - Plantillas De Bloques - %s\n", data.templates.c_str());
     Serial.printf(">>> M8AX - Mejor Dificultad Alcanzada - %s\n", data.bestDiff.c_str());
-    Serial.printf(">>> M8AX - Shares Enviados A La Pool - %s\n", data.completedShares.c_str());
-    Serial.printf(">>> M8AX - Shares Rechazados ( NO SON ERRORES ) - %u\n", (unsigned)sharesRejected);
+    Serial.printf(">>> M8AX - Shares 32 Bit/Enviados A La Pool - %s/%u\n", data.completedShares.c_str(), (unsigned)sharesEnviados);
+    Serial.printf(">>> M8AX - Shares Rechazados - %u - %.2f%%\n", (unsigned)sharesRejected, sharesEnviados ? 100.0 * sharesRejected / sharesEnviados : 0.0);
     Serial.printf(">>> M8AX - HashRate - %s KH/s\n", String(hhashrate).c_str());
     Serial.printf(">>> M8AX - Barra De Velocidad KH/s - %s\n", generarBarraHash(hhashrate).c_str());
     String valor = String(hhashrate);
@@ -2495,8 +2496,7 @@ void noDisplay_LoadingScreen(void)
     vTaskDelay(pdMS_TO_TICKS(600));
     if (i == 3)
     {
-      Serial.print("   ");
-      vTaskDelay(pdMS_TO_TICKS(1500));
+      Serial.print("   "), vTaskDelay(pdMS_TO_TICKS(1500));
     }
   }
   Serial.print("\n\n");
